@@ -264,6 +264,7 @@ export default function AIFlashcards({
 
         <input
           type="text"
+          aria-label="Optional topic or study notes for flashcard generation"
           value={customTopic}
           onChange={(e) => setCustomTopic(e.target.value)}
           placeholder={`Optional topic or paste notes (e.g. "Cellular Respiration", "Thermodynamics")...`}
@@ -275,7 +276,17 @@ export default function AIFlashcards({
       {currentCard ? (
         <div className="perspective-1000 min-h-[380px] sm:min-h-[420px] flex flex-col justify-between">
           <div
+            role="button"
+            tabIndex={0}
+            aria-pressed={isFlipped}
+            aria-label={`Flashcard: ${currentCard.concept}. ${isFlipped ? 'Showing answer. Press Enter or Space to flip to question.' : 'Showing question. Press Enter or Space to reveal answer.'}`}
             onClick={() => setIsFlipped(!isFlipped)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setIsFlipped(!isFlipped);
+              }
+            }}
             className={`w-full min-h-[340px] sm:min-h-[380px] bg-slate-900/95 border ${
               isFlipped ? 'border-purple-500/50 shadow-purple-500/10' : 'border-indigo-500/40 shadow-indigo-500/10'
             } rounded-3xl p-6 sm:p-10 shadow-2xl backdrop-blur-xl cursor-pointer transition-all duration-500 relative flex flex-col justify-between overflow-hidden group`}
@@ -287,15 +298,15 @@ export default function AIFlashcards({
             <div className="flex items-center justify-between relative z-10">
               <div className="flex items-center gap-2">
                 <span className="p-2 bg-slate-800 border border-slate-700 text-indigo-400 rounded-xl">
-                  <Brain className="w-4 h-4" />
+                  <Brain className="w-4 h-4" aria-hidden="true" />
                 </span>
                 <div>
-                  <h4 className="text-xs font-bold text-white">{currentCard.chapterTitle}</h4>
+                  <h3 className="text-xs font-bold text-white">{currentCard.chapterTitle}</h3>
                   <p className="text-[11px] text-indigo-400 font-mono">{currentCard.category}</p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
                 <VoiceAssistant textToSpeak={isFlipped ? currentCard.backAnswer : currentCard.frontQuestion} />
                 <span className="px-3 py-1 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-300 border border-slate-700 flex items-center gap-1">
                   <RotateCw className="w-3 h-3" />

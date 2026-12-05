@@ -54,6 +54,12 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
   if (showRegisterPage) {
     return (
       <div className="min-h-screen bg-surface-bg text-charcoal flex flex-col justify-between animate-fade-in font-sans selection:bg-cyan-100 selection:text-cyan-900">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:bg-primary focus:text-white focus:px-4 focus:py-2 focus:rounded-lg focus:text-xs focus:font-bold"
+        >
+          Skip to main content
+        </a>
         
         {/* Header Bar with Back Button */}
         <header className="sticky top-0 w-full z-50 bg-white/80 backdrop-blur-xl border-b border-card-border/60 shadow-xs">
@@ -81,7 +87,7 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
         </header>
 
         {/* Dedicated Registration Form Card */}
-        <main className="flex-1 flex items-center justify-center py-12 md:py-20 px-6 max-w-3xl mx-auto w-full animate-slide-up">
+        <main id="main-content" tabIndex={-1} className="flex-1 flex items-center justify-center py-12 md:py-20 px-6 max-w-3xl mx-auto w-full animate-slide-up">
           <div className="bg-white border border-card-border/90 rounded-3xl p-8 md:p-12 shadow-xl relative overflow-hidden w-full">
             <div className="absolute top-0 right-0 w-64 h-64 bg-secondary/10 rounded-full blur-3xl pointer-events-none" />
             
@@ -96,8 +102,8 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
 
             <form onSubmit={handleSubmit} className="space-y-6 max-w-xl mx-auto">
               <div>
-                <label className="text-xs font-bold text-primary flex items-center gap-1.5 mb-2 font-mono uppercase tracking-wider">
-                  <User className="w-3.5 h-3.5 text-secondary" />
+                <label htmlFor="input_fullname" className="text-xs font-bold text-primary flex items-center gap-1.5 mb-2 font-mono uppercase tracking-wider">
+                  <User className="w-3.5 h-3.5 text-secondary" aria-hidden="true" />
                   <span>Full Name</span>
                 </label>
                 <input
@@ -112,8 +118,8 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
               </div>
 
               <div>
-                <label className="text-xs font-bold text-primary flex items-center gap-1.5 mb-2 font-mono uppercase tracking-wider">
-                  <Mail className="w-3.5 h-3.5 text-secondary" />
+                <label htmlFor="input_email" className="text-xs font-bold text-primary flex items-center gap-1.5 mb-2 font-mono uppercase tracking-wider">
+                  <Mail className="w-3.5 h-3.5 text-secondary" aria-hidden="true" />
                   <span>Email Address</span>
                 </label>
                 <input
@@ -128,8 +134,8 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
               </div>
 
               <div>
-                <label className="text-xs font-bold text-primary flex items-center gap-1.5 mb-2 font-mono uppercase tracking-wider">
-                  <GraduationCap className="w-3.5 h-3.5 text-secondary" />
+                <label htmlFor="select_grade" className="text-xs font-bold text-primary flex items-center gap-1.5 mb-2 font-mono uppercase tracking-wider">
+                  <GraduationCap className="w-3.5 h-3.5 text-secondary" aria-hidden="true" />
                   <span>Select Grade/Class Level</span>
                 </label>
                 <select
@@ -169,6 +175,12 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
   // Standard Landing Page View
   return (
     <div className="min-h-screen bg-surface-bg text-charcoal flex flex-col justify-between animate-fade-in font-sans selection:bg-cyan-100 selection:text-cyan-900">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:bg-primary focus:text-white focus:px-4 focus:py-2 focus:rounded-lg focus:text-xs focus:font-bold"
+      >
+        Skip to main content
+      </a>
       
       {/* 1. Sticky Navigation Header */}
       <header className="sticky top-0 w-full z-50 bg-white/80 backdrop-blur-xl border-b border-card-border/60 shadow-xs transition-all">
@@ -185,7 +197,7 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
             </span>
           </div>
 
-          <nav className="hidden md:flex gap-8 items-center">
+          <nav aria-label="Primary navigation" className="hidden md:flex gap-8 items-center">
             <a href="#home" className="text-sm font-semibold text-charcoal/80 hover:text-[#00696f] transition-colors py-1">
               Home
             </a>
@@ -223,7 +235,7 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
         </div>
       </header>
 
-      <main className="flex-1">
+      <main id="main-content" tabIndex={-1} className="flex-1">
         {/* 2. Hero Section */}
         <section id="home" className="pt-8 md:pt-16 pb-16 md:pb-24 px-6 md:px-12 max-w-7xl mx-auto flex flex-col lg:flex-row items-center gap-12 lg:gap-16 relative overflow-hidden">
           {/* Ambient Glows */}
@@ -609,9 +621,17 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
 
       {/* 60-Second Demo Modal */}
       {demoModalOpen && (
-        <div className="fixed inset-0 bg-primary/80 backdrop-blur-xs flex items-center justify-center p-6 z-50 animate-fade-in">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="demo_modal_title"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setDemoModalOpen(false);
+          }}
+          className="fixed inset-0 bg-primary/80 backdrop-blur-xs flex items-center justify-center p-6 z-50 animate-fade-in"
+        >
           <div className="bg-white border border-card-border rounded-2xl p-6 max-w-lg w-full shadow-2xl relative space-y-4">
-            <h3 className="text-lg font-bold text-primary font-display">Simulated Interactive 3D Video Demo</h3>
+            <h3 id="demo_modal_title" className="text-lg font-bold text-primary font-display">Simulated Interactive 3D Video Demo</h3>
             <p className="text-xs text-charcoal/65 leading-relaxed">
               Watch how our spatial transformation matches page contents to interactive 3D structures.
             </p>

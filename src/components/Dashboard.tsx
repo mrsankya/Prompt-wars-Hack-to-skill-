@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { 
   Compass, 
   Camera, 
@@ -32,17 +32,18 @@ import {
 } from 'lucide-react';
 import { ClassLevel, SubjectName, StudyTask, Model3D, ChatMessage } from '../types';
 import { NCERT_BOOKS, NcertChapter, NcertBook } from '../ncertData';
-import Interactive3DViewer from './Interactive3DViewer';
-import TaskPlanner from './TaskPlanner';
-import ScanLearn from './ScanLearn';
-import AITutor from './AITutor';
-import Textbook2DReader from './Textbook2DReader';
-import Bookshelf from './Bookshelf';
-import AdminPanel from './AdminPanel';
-import AIQuizGenerator from './AIQuizGenerator';
-import AIFlashcards from './AIFlashcards';
-import Leaderboard from './Leaderboard';
-import StudyStudio from './StudyStudio';
+
+const Interactive3DViewer = lazy(() => import('./Interactive3DViewer'));
+const TaskPlanner = lazy(() => import('./TaskPlanner'));
+const ScanLearn = lazy(() => import('./ScanLearn'));
+const AITutor = lazy(() => import('./AITutor'));
+const Textbook2DReader = lazy(() => import('./Textbook2DReader'));
+const Bookshelf = lazy(() => import('./Bookshelf'));
+const AdminPanel = lazy(() => import('./AdminPanel'));
+const AIQuizGenerator = lazy(() => import('./AIQuizGenerator'));
+const AIFlashcards = lazy(() => import('./AIFlashcards'));
+const Leaderboard = lazy(() => import('./Leaderboard'));
+const StudyStudio = lazy(() => import('./StudyStudio'));
 
 interface DashboardProps {
   userName: string;
@@ -457,9 +458,15 @@ export default function Dashboard({
 
   return (
     <div className="min-h-screen bg-[#fafafc] flex flex-col md:flex-row animate-fade-in font-sans text-primary">
-      
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:bg-primary focus:text-white focus:px-4 focus:py-2 focus:rounded-lg focus:text-xs focus:font-bold"
+      >
+        Skip to main content
+      </a>
+
       {/* LEFT SIDEBAR - Replicates Image 2 Sidebar */}
-      <aside className="w-full md:w-64 border-r border-card-border bg-white p-5 flex flex-col justify-between shrink-0">
+      <aside aria-label="Sidebar" className="w-full md:w-64 border-r border-card-border bg-white p-5 flex flex-col justify-between shrink-0">
         <div>
           {/* Logo & Platform Name */}
           <div className="flex flex-col gap-1.5 mb-6">
@@ -488,7 +495,7 @@ export default function Dashboard({
           </button>
 
           {/* Main Navigation Menu */}
-          <div className="space-y-1">
+          <nav aria-label="Workspace navigation" className="space-y-1">
             <button
               onClick={() => setActiveTab('overview')}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
@@ -654,10 +661,10 @@ export default function Dashboard({
               }`}
               id="sidebar_nav_admin"
             >
-              <ShieldCheck className="w-4 h-4 shrink-0 text-indigo-600" />
+              <ShieldCheck className="w-4 h-4 shrink-0 text-indigo-600" aria-hidden="true" />
               <span className="font-bold">Admin Console</span>
             </button>
-          </div>
+          </nav>
         </div>
 
         {/* Bottom utility triggers */}
@@ -690,7 +697,7 @@ export default function Dashboard({
       </aside>
 
       {/* MAIN CONTENT AREA */}
-      <main className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0">
         
         {/* TOP BAR: Header & Subject Selection */}
         <header className="border-b border-card-border bg-white py-4 px-6 md:px-8 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4 sticky top-0 z-10 shadow-3xs">
@@ -743,7 +750,7 @@ export default function Dashboard({
         </header>
 
         {/* CONTAINER WORKSPACE FOR TABS */}
-        <div className="flex-1 p-6 md:p-8 overflow-y-auto">
+        <main id="main-content" tabIndex={-1} className="flex-1 p-6 md:p-8 overflow-y-auto">
 
           {/* Fallback Screen: Subject NOT Selected Gate */}
           {(!selectedSubject && activeTab !== 'studio' && activeTab !== 'admin' && activeTab !== 'settings' && activeTab !== 'quiz' && activeTab !== 'flashcards' && activeTab !== 'leaderboard') ? (
@@ -751,7 +758,8 @@ export default function Dashboard({
               {/* Full Background Image - Contained Aspect Ratio Fit */}
               <img 
                 src="/dashboard-welcome-bg.png" 
-                alt="Welcome Background Frame" 
+                alt="" 
+                aria-hidden="true"
                 className="absolute inset-0 w-full h-full object-contain object-center pointer-events-none"
               />
 
@@ -800,7 +808,14 @@ export default function Dashboard({
               </div>
             </div>
           ) : (
-            /* ACTIVE WORKSPACE (Visible only when subject is selected) */
+            /* ACTIVE WORKSPACE */
+            <Suspense
+              fallback={
+                <div role="status" className="p-12 text-center text-xs font-semibold text-charcoal/60">
+                  Loading workspace module...
+                </div>
+              }
+            >
             <div className="space-y-8">
               
               {/* TABS SELECTOR LOGIC */}
@@ -818,7 +833,8 @@ export default function Dashboard({
                     {/* Full Edge-to-Edge Background Image Layer */}
                     <img 
                       src="/dashboard-welcome-banner-bg.png" 
-                      alt="Welcome Banner Background" 
+                      alt="" 
+                      aria-hidden="true"
                       className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none opacity-75"
                     />
 
@@ -1322,9 +1338,11 @@ export default function Dashboard({
                                   return (
                                     <div key={chapter.id} className="border border-card-border rounded-lg overflow-hidden bg-white shadow-3xs">
                                   {/* Chapter Header Toggle Button */}
-                                  <div className="flex items-center justify-between bg-surface-container-low border-b border-card-border pr-2">
-                                    <button
-                                      onClick={() => setExpandedChapterId(isExpanded ? null : chapter.id)}
+                                    <div className="flex items-center justify-between bg-surface-container-low border-b border-card-border pr-2">
+                                      <button
+                                        type="button"
+                                        aria-expanded={isExpanded}
+                                        onClick={() => setExpandedChapterId(isExpanded ? null : chapter.id)}
                                       className={`flex-1 text-left p-3 flex items-center justify-between text-xs font-bold transition-all cursor-pointer ${
                                         isExpanded 
                                           ? 'text-secondary font-extrabold' 
@@ -1352,16 +1370,18 @@ export default function Dashboard({
                                     </button>
 
                                     {/* Action to delete the custom chapter if it's user-added */}
-                                    {chapter.id.startsWith('custom_chap_') && (
-                                      <button
-                                        onClick={() => {
-                                          if (window.confirm(`Delete chapter "${chapter.title}" and all its topics?`)) {
-                                            handleDeleteChapter(chapter.id);
-                                          }
-                                        }}
-                                        className="p-1 text-charcoal/40 hover:text-red-500 rounded transition-all cursor-pointer"
-                                        title="Delete custom chapter"
-                                      >
+                                      {chapter.id.startsWith('custom_chap_') && (
+                                        <button
+                                          type="button"
+                                          aria-label={`Delete custom chapter ${chapter.title}`}
+                                          onClick={() => {
+                                            if (window.confirm(`Delete chapter "${chapter.title}" and all its topics?`)) {
+                                              handleDeleteChapter(chapter.id);
+                                            }
+                                          }}
+                                          className="p-1 text-charcoal/50 hover:text-red-500 rounded transition-all cursor-pointer"
+                                          title="Delete custom chapter"
+                                        >
                                         <Trash2 className="w-3.5 h-3.5" />
                                       </button>
                                     )}
@@ -1441,11 +1461,13 @@ export default function Dashboard({
 
                                                 {/* Allow deleting custom/added topics inside chapters */}
                                                 <button
+                                                  type="button"
+                                                  aria-label={`Delete topic ${topic}`}
                                                   onClick={() => handleDeleteTopicFromChapter(chapter.id, tIdx)}
-                                                  className="p-1 text-charcoal/20 hover:text-red-500 rounded transition-all cursor-pointer"
+                                                  className="p-1 text-charcoal/40 hover:text-red-500 rounded transition-all cursor-pointer"
                                                   title="Delete topic from syllabus"
                                                 >
-                                                  <Trash2 className="w-3 h-3" />
+                                                  <Trash2 className="w-3 h-3" aria-hidden="true" />
                                                 </button>
                                               </div>
                                             </div>
@@ -1708,7 +1730,7 @@ export default function Dashboard({
 
                   <div className="space-y-4">
                     <div>
-                      <label className="block text-xs font-bold text-primary mb-2 font-mono uppercase tracking-wider">
+                      <label htmlFor="settings_select_class" className="block text-xs font-bold text-primary mb-2 font-mono uppercase tracking-wider">
                         Registered Curriculum Grade
                       </label>
                       <select
@@ -1716,9 +1738,14 @@ export default function Dashboard({
                         onChange={(e) => {
                           const val = e.target.value as ClassLevel;
                           setCurrentClass(val);
-                          alert(`Curriculum Grade updated to Class ${val}! All syllabus task guides have been synchronized.`);
-                          // Trigger reload or parent state update if desired, but let's persist local
-                          window.location.reload(); // Quick refresh to re-bootstrap
+                          try {
+                            const cached = localStorage.getItem('learnflow_user');
+                            if (cached) {
+                              const parsed = JSON.parse(cached);
+                              localStorage.setItem('learnflow_user', JSON.stringify({ ...parsed, classLevel: val }));
+                            }
+                          } catch {}
+                          window.location.reload();
                         }}
                         className="w-full text-xs border border-card-border p-3 rounded-lg bg-[#fafafc] font-bold"
                         id="settings_select_class"
@@ -1813,19 +1840,22 @@ export default function Dashboard({
               )}
 
             </div>
+            </Suspense>
           )}
 
-        </div>
+        </main>
 
-      </main>
+      </div>
 
       {active2DChapter && selectedSubject && (
-        <Textbook2DReader
-          chapter={active2DChapter}
-          subject={selectedSubject}
-          classLevel={classLevel}
-          onClose={() => setActive2DChapter(null)}
-        />
+        <Suspense fallback={null}>
+          <Textbook2DReader
+            chapter={active2DChapter}
+            subject={selectedSubject}
+            classLevel={classLevel}
+            onClose={() => setActive2DChapter(null)}
+          />
+        </Suspense>
       )}
 
     </div>

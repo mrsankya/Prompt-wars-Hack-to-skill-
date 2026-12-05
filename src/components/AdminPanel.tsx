@@ -55,7 +55,7 @@ const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
   geminiModel: "gemini-2.5-flash",
   temperature: 0.7,
   maxTokens: 2048,
-  adminPin: "9822725265",
+  adminPin: "",
   enableAiTutor: true,
   enableArScanner: true,
   enableGuestRegistration: true,
@@ -74,9 +74,9 @@ export default function AdminPanel({
   onSaveModels,
   onSaveTasks
 }: AdminPanelProps) {
-  // Lock / Authentication state
+  // Lock / Authentication state (session-scoped)
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    return localStorage.getItem('learnflow_admin_auth') === 'true';
+    return sessionStorage.getItem('learnflow_admin_auth') === 'true';
   });
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
@@ -202,22 +202,55 @@ export default function AdminPanel({
   const [newModelSubject, setNewModelSubject] = useState<SubjectName>('Biology');
   const [newModelGrade, setNewModelGrade] = useState<ClassLevel>('11th');
 
-  // Authentication Login Handler
-  const handleLogin = (e: React.FormEvent) => {
+  // Authentication Login Handler (verifies server-side via /api/admin/verify)
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (pinInput === settings.adminPin || pinInput === 'admin' || pinInput === '9822725265') {
-      setIsAuthenticated(true);
-      localStorage.setItem('learnflow_admin_auth', 'true');
-      setPinError('');
-      showToast('Admin Console unlocked successfully', 'success');
-    } else {
-      setPinError('Invalid Admin PIN or Password. Use default "admin" or "9822725265"');
+    const trimmed = pinInput.trim();
+    if (!trimmed) {
+      setPinError('Please enter your Admin Security PIN.');
+      return;
+    }
+
+    try {
+      const res = await fetch('/api/admin/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: trimmed }),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (res.ok && data.authenticated) {
+        if (data.token) sessionStorage.setItem('learnflow_admin_token', data.token);
+        sessionStorage.setItem('learnflow_admin_auth', 'true');
+        setIsAuthenticated(true);
+        setPinError('');
+        showToast('Admin Console unlocked successfully', 'success');
+        return;
+      }
+
+      if (res.status === 503 && data.configured === false) {
+        // Server ADMIN_PIN not set in local dev: verify against user-configured local PIN if set
+        if (settings.adminPin && trimmed === settings.adminPin) {
+          sessionStorage.setItem('learnflow_admin_auth', 'true');
+          setIsAuthenticated(true);
+          setPinError('');
+          showToast('Admin Console unlocked (local session mode)', 'success');
+          return;
+        }
+        setPinError('Server ADMIN_PIN is not configured. Set ADMIN_PIN in .env to enable Admin login.');
+        return;
+      }
+
+      setPinError(data.error || 'Invalid Admin PIN.');
+    } catch {
+      setPinError('Unable to verify Admin PIN right now. Please try again.');
     }
   };
 
   const handleLogoutAdmin = () => {
     setIsAuthenticated(false);
-    localStorage.removeItem('learnflow_admin_auth');
+    sessionStorage.removeItem('learnflow_admin_auth');
+    sessionStorage.removeItem('learnflow_admin_token');
     showToast('Admin Console locked', 'info');
   };
 
@@ -403,11 +436,12 @@ export default function AdminPanel({
 
   // Backup & Restore Handlers
   const handleExportBackup = () => {
+    const { adminPin: _omittedPin, ...safeSettings } = settings;
     const backupData = {
       app: 'LearnFlow AR',
       version: '2.0.0',
       timestamp: new Date().toISOString(),
-      adminSettings: settings,
+      adminSettings: safeSettings,
       studentsList: students,
       booksData: booksData,
       models: models,
@@ -432,16 +466,31 @@ export default function AdminPanel({
     reader.onload = (event) => {
       try {
         const parsed = JSON.parse(event.target?.result as string);
-        if (parsed.booksData) onSaveBooksData(parsed.booksData);
-        if (parsed.models) onSaveModels(parsed.models);
-        if (parsed.tasks) onSaveTasks(parsed.tasks);
-        if (parsed.studentsList) saveStudentsList(parsed.studentsList);
-        if (parsed.adminSettings) {
-          setSettings(parsed.adminSettings);
-          localStorage.setItem('learnflow_admin_settings', JSON.stringify(parsed.adminSettings));
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('Invalid backup structure');
+        }
+        if (parsed.booksData && typeof parsed.booksData === 'object') onSaveBooksData(parsed.booksData);
+        if (Array.isArray(parsed.models)) onSaveModels(parsed.models);
+        if (Array.isArray(parsed.tasks)) onSaveTasks(parsed.tasks);
+        if (Array.isArray(parsed.studentsList)) saveStudentsList(parsed.studentsList);
+        if (parsed.adminSettings && typeof parsed.adminSettings === 'object') {
+          const sanitizedSettings: AdminSettings = {
+            ...DEFAULT_ADMIN_SETTINGS,
+            systemPrompt: typeof parsed.adminSettings.systemPrompt === 'string' ? parsed.adminSettings.systemPrompt : settings.systemPrompt,
+            geminiModel: typeof parsed.adminSettings.geminiModel === 'string' ? parsed.adminSettings.geminiModel : settings.geminiModel,
+            temperature: typeof parsed.adminSettings.temperature === 'number' ? parsed.adminSettings.temperature : settings.temperature,
+            maxTokens: typeof parsed.adminSettings.maxTokens === 'number' ? parsed.adminSettings.maxTokens : settings.maxTokens,
+            enableAiTutor: typeof parsed.adminSettings.enableAiTutor === 'boolean' ? parsed.adminSettings.enableAiTutor : settings.enableAiTutor,
+            enableArScanner: typeof parsed.adminSettings.enableArScanner === 'boolean' ? parsed.adminSettings.enableArScanner : settings.enableArScanner,
+            enableGuestRegistration: typeof parsed.adminSettings.enableGuestRegistration === 'boolean' ? parsed.adminSettings.enableGuestRegistration : settings.enableGuestRegistration,
+            targetExamsList: Array.isArray(parsed.adminSettings.targetExamsList) ? parsed.adminSettings.targetExamsList : settings.targetExamsList,
+            adminPin: settings.adminPin,
+          };
+          setSettings(sanitizedSettings);
+          localStorage.setItem('learnflow_admin_settings', JSON.stringify(sanitizedSettings));
         }
         showToast('Successfully imported system backup data!', 'success');
-      } catch (err) {
+      } catch {
         showToast('Failed to parse invalid backup JSON file', 'error');
       }
     };
@@ -482,19 +531,20 @@ export default function AdminPanel({
             <form onSubmit={handleLogin} className="space-y-4">
               <div>
                 <div className="relative">
-                  <Key className="w-5 h-5 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2" />
+                  <Key className="w-5 h-5 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2" aria-hidden="true" />
                   <input
                     type="password"
+                    aria-label="Admin Security PIN or Password"
                     placeholder="Enter Admin PIN or Password"
                     value={pinInput}
                     onChange={(e) => setPinInput(e.target.value)}
-                    className="w-full pl-12 pr-4 py-3.5 bg-slate-800/90 border border-slate-700 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/30 transition-all font-mono tracking-widest text-center text-lg"
+                    className="w-full pl-12 pr-4 py-3.5 bg-slate-800/90 border border-slate-700 rounded-xl text-white placeholder-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/30 transition-all font-mono tracking-widest text-center text-lg"
                     autoFocus
                   />
                 </div>
                 {pinError && (
-                  <p className="text-rose-400 text-xs mt-2 text-left flex items-center gap-1 font-medium">
-                    <AlertTriangle className="w-3.5 h-3.5" />
+                  <p role="alert" className="text-rose-400 text-xs mt-2 text-left flex items-center gap-1 font-medium">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     {pinError}
                   </p>
                 )}
@@ -504,14 +554,14 @@ export default function AdminPanel({
                 type="submit"
                 className="w-full py-3.5 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-semibold rounded-xl shadow-lg shadow-indigo-600/30 hover:shadow-indigo-600/50 transition-all flex items-center justify-center gap-2"
               >
-                <Lock className="w-4 h-4" />
+                <Lock className="w-4 h-4" aria-hidden="true" />
                 Unlock Admin Console
               </button>
             </form>
 
-            <div className="mt-6 pt-6 border-t border-slate-800 text-xs text-slate-500 flex items-center justify-between">
+            <div className="mt-6 pt-6 border-t border-slate-800 text-xs text-slate-400 flex items-center justify-between">
               <span>LearnFlow AR v2.0</span>
-              <span className="font-mono bg-slate-800 px-2 py-0.5 rounded text-slate-400">PIN: 9822725265 / admin</span>
+              <span className="font-mono bg-slate-800 px-2 py-0.5 rounded text-slate-300">Protected by ADMIN_PIN</span>
             </div>
           </div>
         </div>
@@ -652,7 +702,7 @@ export default function AdminPanel({
               </div>
               <p className="text-slate-400 text-xs font-medium uppercase tracking-wider">Cumulative Study Time</p>
               <h3 className="text-3xl font-extrabold text-white mt-1">
-                {(students.reduce((acc, s) => acc + s.totalStudyTimeSeconds, totalStudyTime) / 3600).toFixed(1)} hrs
+                {(students.reduce((acc, s) => acc + (s.totalStudyTimeSeconds || 0), 0) / 3600).toFixed(1)} hrs
               </h3>
               <p className="text-slate-500 text-xs mt-2">Logged across all active sessions</p>
             </div>
@@ -1214,13 +1264,13 @@ export default function AdminPanel({
                 <p className="text-slate-400 text-xs">Download full JSON snapshot of system state.</p>
               </button>
 
-              <label className="p-6 bg-slate-800/80 hover:bg-slate-800 border border-slate-700 hover:border-purple-500/50 rounded-3xl text-left transition-all group cursor-pointer">
+              <label className="p-6 bg-slate-800/80 hover:bg-slate-800 border border-slate-700 hover:border-purple-500/50 rounded-3xl text-left transition-all group cursor-pointer focus-within:ring-2 focus-within:ring-purple-500">
                 <div className="p-3 bg-purple-600/20 text-purple-400 rounded-2xl w-fit mb-4 group-hover:scale-110 transition-transform">
-                  <Upload className="w-6 h-6" />
+                  <Upload className="w-6 h-6" aria-hidden="true" />
                 </div>
                 <h4 className="text-lg font-bold text-white mb-1">Import Backup JSON</h4>
                 <p className="text-slate-400 text-xs">Upload JSON file to restore curriculum & models.</p>
-                <input type="file" accept=".json" onChange={handleImportBackup} className="hidden" />
+                <input type="file" aria-label="Import backup JSON file" accept=".json" onChange={handleImportBackup} className="sr-only" />
               </label>
             </div>
 

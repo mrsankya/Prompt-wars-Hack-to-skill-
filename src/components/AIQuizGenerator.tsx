@@ -212,7 +212,7 @@ export default function AIQuizGenerator({
         subject: selectedSubject,
         classLevel: classLevel,
         chapterTitle: `Class ${classLevel} ${selectedSubject} Practice Quiz`,
-        score: score + (selectedOption === questions[currentQuestionIndex].correctAnswer ? 1 : 0),
+        score: score,
         totalQuestions: questions.length,
         timeSpentSeconds: timerSeconds,
         completedAt: new Date().toLocaleDateString()
@@ -287,6 +287,7 @@ export default function AIQuizGenerator({
 
         <input
           type="text"
+          aria-label="Optional topic or content for quiz generation"
           value={customTopic}
           onChange={(e) => setCustomTopic(e.target.value)}
           placeholder={`Optional topic or paste content to quiz on (e.g. "Electrostatics", "Organic Reactions")...`}
@@ -369,9 +370,9 @@ export default function AIQuizGenerator({
 
           {/* Explanation Box */}
           {isSubmitted && (
-            <div className="p-5 bg-slate-800/80 border border-slate-700 rounded-2xl space-y-2 animate-fade-in">
+            <div aria-live="polite" className="p-5 bg-slate-800/80 border border-slate-700 rounded-2xl space-y-2 animate-fade-in">
               <div className="flex items-center gap-2 text-indigo-400 text-xs font-bold uppercase tracking-wider">
-                <Sparkles className="w-4 h-4" />
+                <Sparkles className="w-4 h-4" aria-hidden="true" />
                 AI Explanation
               </div>
               <p className="text-slate-300 text-sm leading-relaxed">

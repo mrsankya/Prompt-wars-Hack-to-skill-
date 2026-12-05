@@ -1,0 +1,27 @@
+# Dependencies and build outputs
+node_modules/
+dist/
+build/
+coverage/
+
+# Version control & local tooling
+.git/
+.gitignore
+.wrangler/
+.DS_Store
+
+# Environment & secrets (never bake into image)
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+npm-debug.log*
+
+# Local docs, scripts, and media not needed at runtime
+screenshots/
+*.bat
+*.md
+Dockerfile
+.dockerignore

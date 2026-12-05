@@ -34,6 +34,8 @@ import {
 import { ClassLevel, SubjectName } from '../types';
 import { NcertChapter, extractYouTubeId } from '../ncertData';
 import { getChapterDetails, ChapterDetails } from '../chapterContentData';
+import FormattedText from './FormattedText';
+import { isSafeHttpUrl } from '../utils/safeHtml';
 
 interface BookshelfProps {
   classLevel: ClassLevel;
@@ -810,6 +812,7 @@ export default function Bookshelf({
                   </span>
                   <input
                     type="text"
+                    aria-label="Search chapters"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search chapters..."
@@ -817,16 +820,21 @@ export default function Bookshelf({
                   />
                   {searchQuery && (
                     <button
+                      type="button"
+                      aria-label="Clear chapter search"
                       onClick={() => setSearchQuery('')}
-                      className="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-400 hover:text-slate-600"
+                      className="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-400 hover:text-slate-600 cursor-pointer"
                     >
-                      <X className="h-3.5 w-3.5" />
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
                   )}
                 </div>
 
                 <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200/50">
                   <button
+                    type="button"
+                    aria-label="Grid view"
+                    aria-pressed={viewMode === 'grid'}
                     onClick={() => setViewMode('grid')}
                     className={`p-1.5 rounded-lg transition-all cursor-pointer ${
                       viewMode === 'grid'
@@ -835,9 +843,12 @@ export default function Bookshelf({
                     }`}
                     title="Grid View"
                   >
-                    <LayoutGrid className="w-4 h-4" />
+                    <LayoutGrid className="w-4 h-4" aria-hidden="true" />
                   </button>
                   <button
+                    type="button"
+                    aria-label="List view"
+                    aria-pressed={viewMode === 'list'}
                     onClick={() => setViewMode('list')}
                     className={`p-1.5 rounded-lg transition-all cursor-pointer ${
                       viewMode === 'list'
@@ -846,7 +857,7 @@ export default function Bookshelf({
                     }`}
                     title="List View"
                   >
-                    <List className="w-4 h-4" />
+                    <List className="w-4 h-4" aria-hidden="true" />
                   </button>
                 </div>
               </div>
@@ -1203,7 +1214,7 @@ export default function Bookshelf({
                   </p>
 
                   <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3 pt-1">
-                    {selectedChapter.pdfUrl ? (
+                    {isSafeHttpUrl(selectedChapter.pdfUrl) ? (
                       <a
                         href={selectedChapter.pdfUrl}
                         target="_blank"
@@ -1211,24 +1222,26 @@ export default function Bookshelf({
                         className="bg-[#0a192f] hover:bg-[#112240] text-white px-5 py-2.5 rounded-2xl font-bold text-xs flex items-center gap-2 shadow-md transition-all cursor-pointer"
                         id={`btn_complete_pdf_${selectedChapter.id}`}
                       >
-                        <ExternalLink className="w-4 h-4" />
+                        <ExternalLink className="w-4 h-4" aria-hidden="true" />
                         <span>Open Full PDF</span>
                       </a>
                     ) : (
                       <button
+                        type="button"
                         onClick={() => setActiveTab('book')}
                         className="bg-[#0a192f] hover:bg-[#112240] text-white px-5 py-2.5 rounded-2xl font-bold text-xs flex items-center gap-2 shadow-md transition-all cursor-pointer"
                         id={`btn_complete_pdf_${selectedChapter.id}`}
                       >
-                        <BookOpen className="w-4 h-4" />
+                        <BookOpen className="w-4 h-4" aria-hidden="true" />
                         <span>Open Digital Book</span>
                       </button>
                     )}
 
                     <button
+                      type="button"
                       onClick={() => {
-                        if (selectedChapter.pdfUrl) {
-                          window.open(selectedChapter.pdfUrl, '_blank');
+                        if (isSafeHttpUrl(selectedChapter.pdfUrl)) {
+                          window.open(selectedChapter.pdfUrl, '_blank', 'noopener,noreferrer');
                         } else {
                           setActiveTab('book');
                         }
@@ -1492,12 +1505,9 @@ export default function Bookshelf({
                                   <span className="text-xs font-mono font-black text-amber-600 shrink-0 mt-0.5">
                                     {(idx + 1).toString().padStart(2, '0')}.
                                   </span>
-                                  <p
-                                    className="text-xs text-slate-700 leading-relaxed font-medium"
-                                    dangerouslySetInnerHTML={{
-                                      __html: note.replace(/\*\*(.*?)\*\*/g, '<strong class="text-slate-900 font-bold">$1</strong>')
-                                    }}
-                                  />
+                                  <p className="text-xs text-slate-700 leading-relaxed font-medium">
+                                    <FormattedText text={note} strongClassName="text-slate-900 font-bold" />
+                                  </p>
                                 </div>
                               ))
                             ) : (
@@ -1674,12 +1684,13 @@ export default function Bookshelf({
                                 <h4 className="text-xs font-bold text-slate-800">Import Custom Chapter PDF or Image</h4>
                                 <p className="text-[11px] text-slate-500">Drag and drop your chapter file here to study with AI Tutor</p>
                               </div>
-                              <label className="inline-flex items-center gap-1.5 bg-[#0a192f] text-white text-xs font-bold px-4 py-2 rounded-xl cursor-pointer shadow-3xs">
+                              <label className="inline-flex items-center gap-1.5 bg-[#0a192f] text-white text-xs font-bold px-4 py-2 rounded-xl cursor-pointer shadow-3xs focus-within:ring-2 focus-within:ring-[#fe6a34]">
                                 <span>Select PDF / Image</span>
                                 <input 
                                   type="file" 
+                                  aria-label="Import custom chapter PDF or image"
                                   accept="application/pdf,image/*" 
-                                  className="hidden" 
+                                  className="sr-only" 
                                   onChange={(e) => {
                                     const file = e.target.files?.[0];
                                     if (file) handleFileSelection(file);
@@ -1825,12 +1836,20 @@ export default function Bookshelf({
         </div>
       )}
       {videoViewer && (
-        <div className="fixed inset-0 bg-primary/95 backdrop-blur-md z-50 flex flex-col justify-between p-4 sm:p-6 animate-fade-in font-sans">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="video_modal_title"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setVideoViewer(null);
+          }}
+          className="fixed inset-0 bg-primary/95 backdrop-blur-md z-50 flex flex-col justify-between p-4 sm:p-6 animate-fade-in font-sans"
+        >
           {/* Top Control Bar */}
           <div className="max-w-6xl mx-auto w-full flex items-center justify-between gap-4 border-b border-white/10 pb-4 shrink-0">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-red-500/20 flex items-center justify-center text-red-400 border border-red-500/30 shrink-0">
-                <Play className="w-5 h-5 fill-red-400" />
+                <Play className="w-5 h-5 fill-red-400" aria-hidden="true" />
               </div>
               <div>
                 <div className="flex items-center gap-2">
@@ -1841,7 +1860,7 @@ export default function Bookshelf({
                     {subject} • Class {classLevel}
                   </span>
                 </div>
-                <h3 className="text-lg sm:text-xl font-bold text-white tracking-tight mt-0.5">
+                <h3 id="video_modal_title" className="text-lg sm:text-xl font-bold text-white tracking-tight mt-0.5">
                   {videoViewer.title}
                 </h3>
               </div>
@@ -1855,15 +1874,17 @@ export default function Bookshelf({
                 className="bg-red-600 hover:bg-red-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition-all shadow-md"
                 id="btn_open_external_youtube"
               >
-                <span>Watch on YouTube ↗</span>
+                <span>Watch on YouTube</span>
               </a>
 
               <button
+                type="button"
+                aria-label="Close video player"
                 onClick={() => setVideoViewer(null)}
                 className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
                 id="btn_close_video_modal"
               >
-                <X className="w-5 h-5" />
+                <X className="w-5 h-5" aria-hidden="true" />
               </button>
             </div>
           </div>

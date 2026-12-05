@@ -115,16 +115,24 @@ export default function Textbook2DReader({ chapter, subject, classLevel, onClose
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-charcoal/80 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 font-sans text-primary">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="reader_modal_title"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') onClose();
+      }}
+      className="fixed inset-0 z-50 bg-charcoal/80 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 font-sans text-primary"
+    >
       <div className="bg-white w-full max-w-5xl h-[90vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden border border-card-border">
         
         {/* TOP BOOK BAR */}
         <div className="bg-primary text-white px-4 py-3 flex items-center justify-between border-b border-white/10">
           <div className="flex items-center gap-2.5">
-            <BookOpen className="w-5 h-5 text-secondary animate-pulse" />
+            <BookOpen className="w-5 h-5 text-secondary animate-pulse" aria-hidden="true" />
             <div>
               <div className="text-[10px] font-bold font-mono text-secondary uppercase tracking-wider">CBSE NCERT 2D DIGITAL TEXTBOOK</div>
-              <h2 className="text-xs sm:text-sm font-black text-white truncate max-w-[280px] sm:max-w-md">
+              <h2 id="reader_modal_title" className="text-xs sm:text-sm font-black text-white truncate max-w-[280px] sm:max-w-md">
                 Class {classLevel} • {subject} — Chapter {chapter.number}
               </h2>
             </div>
@@ -138,18 +146,23 @@ export default function Textbook2DReader({ chapter, subject, classLevel, onClose
             />
             <VoiceAssistant textToSpeak={`Class ${classLevel} ${subject}. Chapter ${chapter.number}: ${chapter.title}. Key topics include ${chapter.topics.join(', ')}.`} />
             <button
+              type="button"
+              aria-label={isBookmarked ? 'Remove chapter bookmark' : 'Bookmark this chapter'}
+              aria-pressed={isBookmarked}
               onClick={() => setIsBookmarked(!isBookmarked)}
               className={`p-1.5 rounded-lg transition-all ${isBookmarked ? 'bg-secondary text-white' : 'hover:bg-white/10 text-white/70'}`}
               title={isBookmarked ? 'Bookmarked!' : 'Bookmark this chapter'}
             >
-              <Bookmark className="w-4 h-4 fill-current" />
+              <Bookmark className="w-4 h-4 fill-current" aria-hidden="true" />
             </button>
             <button
+              type="button"
+              aria-label="Close Textbook Viewer"
               onClick={onClose}
               className="bg-white/10 hover:bg-white/20 p-1.5 rounded-lg transition-all text-white cursor-pointer"
               title="Close Textbook Viewer"
             >
-              <X className="w-4 h-4" />
+              <X className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
         </div>

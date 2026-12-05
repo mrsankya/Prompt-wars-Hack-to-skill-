@@ -3,6 +3,10 @@ import mammoth from "mammoth";
 import AdmZip from "adm-zip";
 // @ts-ignore - pdf-parse/lib/pdf-parse.js avoids the upstream index.js test-file side effect
 import pdfParse from "pdf-parse/lib/pdf-parse.js";
+import { isSafeYouTubeCaptionUrl } from "./security";
+
+const MAX_ZIP_ENTRIES = 500;
+const MAX_ZIP_UNCOMPRESSED_BYTES = 25 * 1024 * 1024;
 
 export type StudySourceType = "youtube" | "document" | "text";
 
@@ -191,9 +195,10 @@ export async function extractYouTubeContent(url: string): Promise<ExtractedYouTu
           captionTracks.find((t) => String(t.languageCode || "").startsWith("en")) ||
           captionTracks[0];
 
-        if (preferred?.baseUrl) {
+        if (preferred?.baseUrl && isSafeYouTubeCaptionUrl(preferred.baseUrl)) {
           const capRes = await fetch(preferred.baseUrl, {
             headers: { "User-Agent": "Mozilla/5.0" },
+            signal: AbortSignal.timeout(8000),
           });
           if (capRes.ok) {
             const capXml = await capRes.text();
@@ -284,14 +289,21 @@ export async function extractDocumentContent(
   mimeType: string
 ): Promise<ExtractedDocumentResult> {
   const lower = fileName.toLowerCase();
+  const normalizedMime = (mimeType || "").toLowerCase();
   let text = "";
   let pageOrSlideCount: number | undefined;
   let pdfBase64: string | undefined;
   let extractionNote: string | undefined;
   let fileType = "DOCUMENT";
 
-  if (lower.endsWith(".pdf") || mimeType === "application/pdf") {
+  const hasMagicBytes = (bytes: number[]) =>
+    buffer.length >= bytes.length && bytes.every((b, idx) => buffer[idx] === b);
+
+  if (lower.endsWith(".pdf") || normalizedMime === "application/pdf") {
     fileType = "PDF";
+    if (!hasMagicBytes([0x25, 0x50, 0x44, 0x46])) {
+      throw new Error("Invalid PDF file signature.");
+    }
     try {
       const parsed = await pdfParse(buffer);
       text = (parsed?.text || "").replace(/\r\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
@@ -312,18 +324,31 @@ export async function extractDocumentContent(
     }
   } else if (
     lower.endsWith(".docx") ||
-    mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    normalizedMime === "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
   ) {
     fileType = "DOCX";
+    if (!hasMagicBytes([0x50, 0x4b, 0x03, 0x04])) {
+      throw new Error("Invalid DOCX archive signature.");
+    }
     const result = await mammoth.extractRawText({ buffer });
     text = (result?.value || "").replace(/\r\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   } else if (
     lower.endsWith(".pptx") ||
-    mimeType === "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    normalizedMime === "application/vnd.openxmlformats-officedocument.presentationml.presentation"
   ) {
     fileType = "PPTX";
+    if (!hasMagicBytes([0x50, 0x4b, 0x03, 0x04])) {
+      throw new Error("Invalid PPTX archive signature.");
+    }
     const zip = new AdmZip(buffer);
     const entries = zip.getEntries();
+    if (entries.length > MAX_ZIP_ENTRIES) {
+      throw new Error("PPTX archive exceeds maximum allowed entry count.");
+    }
+    const totalUncompressed = entries.reduce((sum, e) => sum + Math.max(0, e.header.size || 0), 0);
+    if (totalUncompressed > MAX_ZIP_UNCOMPRESSED_BYTES) {
+      throw new Error("PPTX archive exceeds maximum allowed uncompressed size.");
+    }
 
     const slideEntries = entries
       .filter((e) => /^ppt\/slides\/slide\d+\.xml$/i.test(e.entryName))
@@ -373,7 +398,7 @@ export async function extractDocumentContent(
 
     pageOrSlideCount = slideEntries.length;
     text = slidesText.join("\n\n").trim();
-  } else if (lower.endsWith(".ppt") || mimeType === "application/vnd.ms-powerpoint") {
+  } else if (lower.endsWith(".ppt") || normalizedMime === "application/vnd.ms-powerpoint") {
     fileType = "PPT";
     text = extractReadableBinaryStrings(buffer);
     extractionNote =
@@ -382,7 +407,9 @@ export async function extractDocumentContent(
     lower.endsWith(".txt") ||
     lower.endsWith(".md") ||
     lower.endsWith(".csv") ||
-    mimeType.startsWith("text/")
+    normalizedMime === "text/plain" ||
+    normalizedMime === "text/markdown" ||
+    normalizedMime === "text/csv"
   ) {
     fileType = lower.endsWith(".md") ? "MARKDOWN" : "TEXT";
     text = buffer.toString("utf8").trim();
@@ -1068,6 +1095,16 @@ Guidelines:
   }
 }
 
+function buildLocalTopicPackage(topic: string, subject: string) {
+  return buildLocalStudyPackage({
+    text: topic,
+    title: `${subject}: ${topic.slice(0, 60)}`,
+    sourceType: "text",
+    sourceMeta: { label: topic.slice(0, 60), wordCount: 0, charCount: topic.length },
+    difficulty: "intermediate",
+  });
+}
+
 export async function generateStandaloneFlashcards(params: {
   client: GoogleGenAI | null;
   topic: string;
@@ -1078,13 +1115,7 @@ export async function generateStandaloneFlashcards(params: {
   const count = params.count || 5;
   if (!params.client) {
     return {
-      flashcards: buildLocalStudyPackage({
-        text: params.topic,
-        title: `${params.subject}: ${params.topic.slice(0, 60)}`,
-        sourceType: "text",
-        sourceMeta: { label: params.topic.slice(0, 60), wordCount: 0, charCount: params.topic.length },
-        difficulty: "intermediate",
-      }).flashcards,
+      flashcards: buildLocalTopicPackage(params.topic, params.subject).flashcards,
       isMock: true,
     };
   }
@@ -1133,13 +1164,7 @@ Return ONLY a valid JSON object:
   } catch (err: any) {
     console.warn("Standalone flashcards Gemini fallback:", err?.message);
     return {
-      flashcards: buildLocalStudyPackage({
-        text: params.topic,
-        title: params.topic.slice(0, 60),
-        sourceType: "text",
-        sourceMeta: { label: params.topic.slice(0, 60), wordCount: 0, charCount: params.topic.length },
-        difficulty: "intermediate",
-      }).flashcards,
+      flashcards: buildLocalTopicPackage(params.topic, params.subject).flashcards,
       isMock: true,
     };
   }
@@ -1155,13 +1180,7 @@ export async function generateStandaloneQuiz(params: {
   const count = params.count || 5;
   if (!params.client) {
     return {
-      questions: buildLocalStudyPackage({
-        text: params.topic,
-        title: `${params.subject}: ${params.topic.slice(0, 60)}`,
-        sourceType: "text",
-        sourceMeta: { label: params.topic.slice(0, 60), wordCount: 0, charCount: params.topic.length },
-        difficulty: "intermediate",
-      }).quiz,
+      questions: buildLocalTopicPackage(params.topic, params.subject).quiz,
       isMock: true,
     };
   }
@@ -1205,13 +1224,7 @@ Return ONLY valid JSON:
   } catch (err: any) {
     console.warn("Standalone quiz Gemini fallback:", err?.message);
     return {
-      questions: buildLocalStudyPackage({
-        text: params.topic,
-        title: params.topic.slice(0, 60),
-        sourceType: "text",
-        sourceMeta: { label: params.topic.slice(0, 60), wordCount: 0, charCount: params.topic.length },
-        difficulty: "intermediate",
-      }).quiz,
+      questions: buildLocalTopicPackage(params.topic, params.subject).quiz,
       isMock: true,
     };
   }

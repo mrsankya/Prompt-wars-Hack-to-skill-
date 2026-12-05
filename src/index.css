@@ -166,7 +166,12 @@ body {
   animation: particle-active-3 6s ease-in-out infinite;
 }
 
-/* Accessibility: Respect user's motion preference */
+/* Accessibility: Clear keyboard focus ring & reduced motion support */
+:focus-visible {
+  outline: 2px solid #fe6a34;
+  outline-offset: 2px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-banner-gradient,
   .animate-banner-grid,
@@ -178,7 +183,8 @@ body {
   .animate-ai-orb,
   .animate-float-slow,
   .animate-hero-glow,
-  .animate-fade-in {
+  .animate-fade-in,
+  [class*="animate-"] {
     animation: none !important;
     transition: none !important;
   }

@@ -39,6 +39,7 @@ import {
   StudyChatMessage
 } from '../types';
 import VoiceAssistant from './VoiceAssistant';
+import { escapeHtml } from '../utils/safeHtml';
 
 interface StudyStudioProps {
   selectedSubject: SubjectName;
@@ -531,14 +532,9 @@ export default function StudyStudio({
   // Print / Export PDF Notes
   const handlePrintNotesPDF = () => {
     if (!activeKit) return;
-    const win = window.open('', '_blank');
+    const win = window.open('', '_blank', 'noopener,noreferrer');
     if (!win) return;
-
-    const escapeHtml = (s: string) =>
-      (s || '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
+    win.opener = null;
 
     const html = `<!DOCTYPE html>
 <html>
@@ -698,8 +694,11 @@ export default function StudyStudio({
       <div className="bg-white border border-card-border rounded-2xl p-5 md:p-6 shadow-xs space-y-5">
         {/* Source Type Switcher */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-card-border pb-4">
-          <div className="flex flex-wrap gap-2">
+          <div role="tablist" aria-label="Study content source type" className="flex flex-wrap gap-2">
             <button
+              type="button"
+              role="tab"
+              aria-selected={sourceMode === 'youtube'}
               onClick={() => { setSourceMode('youtube'); setErrorMsg(null); }}
               className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
                 sourceMode === 'youtube'
@@ -708,11 +707,14 @@ export default function StudyStudio({
               }`}
               id="studio_tab_youtube"
             >
-              <Youtube className={`w-4 h-4 ${sourceMode === 'youtube' ? 'text-rose-400' : 'text-rose-500'}`} />
+              <Youtube className={`w-4 h-4 ${sourceMode === 'youtube' ? 'text-rose-400' : 'text-rose-500'}`} aria-hidden="true" />
               <span>YouTube Video Link</span>
             </button>
 
             <button
+              type="button"
+              role="tab"
+              aria-selected={sourceMode === 'document'}
               onClick={() => { setSourceMode('document'); setErrorMsg(null); }}
               className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
                 sourceMode === 'document'
@@ -721,11 +723,14 @@ export default function StudyStudio({
               }`}
               id="studio_tab_document"
             >
-              <Upload className={`w-4 h-4 ${sourceMode === 'document' ? 'text-cyan-300' : 'text-indigo-600'}`} />
+              <Upload className={`w-4 h-4 ${sourceMode === 'document' ? 'text-cyan-300' : 'text-indigo-600'}`} aria-hidden="true" />
               <span>Upload Document (PDF, PPT, DOCX)</span>
             </button>
 
             <button
+              type="button"
+              role="tab"
+              aria-selected={sourceMode === 'text'}
               onClick={() => { setSourceMode('text'); setErrorMsg(null); }}
               className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
                 sourceMode === 'text'
@@ -734,13 +739,13 @@ export default function StudyStudio({
               }`}
               id="studio_tab_text"
             >
-              <FileText className={`w-4 h-4 ${sourceMode === 'text' ? 'text-amber-300' : 'text-amber-600'}`} />
+              <FileText className={`w-4 h-4 ${sourceMode === 'text' ? 'text-amber-300' : 'text-amber-600'}`} aria-hidden="true" />
               <span>Paste Study Content</span>
             </button>
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="text-[11px] font-bold text-charcoal/60 uppercase font-mono">Depth:</span>
+            <label htmlFor="studio_select_difficulty" className="text-[11px] font-bold text-charcoal/70 uppercase font-mono">Depth:</label>
             <select
               value={difficulty}
               onChange={(e) => setDifficulty(e.target.value as any)}
@@ -759,9 +764,10 @@ export default function StudyStudio({
           <div className="space-y-4">
             <div className="flex flex-col sm:flex-row gap-2.5">
               <div className="relative flex-1">
-                <Youtube className="w-4 h-4 text-rose-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <Youtube className="w-4 h-4 text-rose-500 absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
                 <input
                   type="url"
+                  aria-label="YouTube video link"
                   value={youtubeUrl}
                   onChange={(e) => setYoutubeUrl(e.target.value)}
                   placeholder="Paste YouTube video URL (e.g. https://www.youtube.com/watch?v=... or https://youtu.be/...)"
@@ -851,6 +857,15 @@ export default function StudyStudio({
         {sourceMode === 'document' && (
           <div className="space-y-4">
             <div
+              role="button"
+              tabIndex={0}
+              aria-label="Upload educational document (PDF, PPT, PPTX, DOCX, TXT, MD)"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  fileInputRef.current?.click();
+                }
+              }}
               onDragEnter={(e) => { e.preventDefault(); setDragActive(true); }}
               onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
               onDragLeave={() => setDragActive(false)}
@@ -869,8 +884,9 @@ export default function StudyStudio({
               <input
                 ref={fileInputRef}
                 type="file"
+                aria-label="Select educational document file"
                 accept=".pdf,.ppt,.pptx,.docx,.txt,.md"
-                className="hidden"
+                className="sr-only"
                 onChange={(e) => {
                   if (e.target.files?.[0]) handleDocumentUpload(e.target.files[0]);
                 }}
@@ -942,7 +958,7 @@ export default function StudyStudio({
         {sourceMode === 'text' && (
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-bold text-primary">
+              <label htmlFor="studio_input_textarea" className="text-xs font-bold text-primary">
                 Paste lecture notes, textbook excerpts, or study material:
               </label>
               <button
@@ -975,6 +991,7 @@ export default function StudyStudio({
         <div className="flex flex-col md:flex-row gap-3 pt-2 border-t border-card-border/70">
           <input
             type="text"
+            aria-label="Optional study kit title"
             value={customTitle}
             onChange={(e) => setCustomTitle(e.target.value)}
             placeholder="Optional study kit title (auto-detected if left blank)"
@@ -991,12 +1008,12 @@ export default function StudyStudio({
           >
             {isGenerating ? (
               <>
-                <Loader2 className="w-4 h-4 animate-spin" />
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
                 <span>{generationStages[genStep]}</span>
               </>
             ) : (
               <>
-                <Sparkles className="w-4 h-4" />
+                <Sparkles className="w-4 h-4" aria-hidden="true" />
                 <span>Generate Notes, Flashcards & Quiz</span>
               </>
             )}
@@ -1004,8 +1021,8 @@ export default function StudyStudio({
         </div>
 
         {errorMsg && (
-          <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" />
+          <div role="alert" className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>{errorMsg}</span>
           </div>
         )}
@@ -1044,13 +1061,14 @@ export default function StudyStudio({
                 </button>
                 <button
                   type="button"
+                  aria-label={`Delete study kit ${kit.title}`}
                   onClick={() => handleDeleteKit(kit.id)}
                   className={`p-0.5 rounded hover:text-rose-400 cursor-pointer ${
-                    isSelected ? 'text-white/60' : 'text-charcoal/35'
+                    isSelected ? 'text-white/70' : 'text-charcoal/50'
                   }`}
                   title="Delete study kit"
                 >
-                  <Trash2 className="w-3 h-3" />
+                  <Trash2 className="w-3 h-3" aria-hidden="true" />
                 </button>
               </div>
             );
@@ -1083,49 +1101,61 @@ export default function StudyStudio({
               )}
             </div>
 
-            <div className="flex flex-wrap gap-1.5 bg-white p-1.5 rounded-xl border border-card-border shrink-0">
+            <div role="tablist" aria-label="Study kit output views" className="flex flex-wrap gap-1.5 bg-white p-1.5 rounded-xl border border-card-border shrink-0">
               <button
+                type="button"
+                role="tab"
+                aria-selected={outputTab === 'notes'}
                 onClick={() => setOutputTab('notes')}
                 className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
                   outputTab === 'notes'
                     ? 'bg-[#001736] text-white'
-                    : 'text-charcoal/65 hover:text-primary'
+                    : 'text-charcoal/70 hover:text-primary'
                 }`}
               >
-                <BookOpen className="w-3.5 h-3.5" />
+                <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Structured Notes</span>
               </button>
               <button
+                type="button"
+                role="tab"
+                aria-selected={outputTab === 'flashcards'}
                 onClick={() => setOutputTab('flashcards')}
                 className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
                   outputTab === 'flashcards'
                     ? 'bg-[#001736] text-white'
-                    : 'text-charcoal/65 hover:text-primary'
+                    : 'text-charcoal/70 hover:text-primary'
                 }`}
               >
-                <Layers className="w-3.5 h-3.5" />
+                <Layers className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Flashcards ({activeKit.flashcards.length})</span>
               </button>
               <button
+                type="button"
+                role="tab"
+                aria-selected={outputTab === 'quiz'}
                 onClick={() => setOutputTab('quiz')}
                 className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
                   outputTab === 'quiz'
                     ? 'bg-[#001736] text-white'
-                    : 'text-charcoal/65 hover:text-primary'
+                    : 'text-charcoal/70 hover:text-primary'
                 }`}
               >
-                <Brain className="w-3.5 h-3.5" />
+                <Brain className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>MCQ Quiz ({activeKit.quiz.length})</span>
               </button>
               <button
+                type="button"
+                role="tab"
+                aria-selected={outputTab === 'chat'}
                 onClick={() => setOutputTab('chat')}
                 className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
                   outputTab === 'chat'
                     ? 'bg-[#fe6a34] text-white'
-                    : 'text-charcoal/65 hover:text-primary'
+                    : 'text-charcoal/70 hover:text-primary'
                 }`}
               >
-                <MessageSquare className="w-3.5 h-3.5" />
+                <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>AI Study Chat</span>
               </button>
             </div>
@@ -1342,7 +1372,17 @@ export default function StudyStudio({
                     return (
                       <div className="max-w-3xl mx-auto space-y-4">
                         <div
+                          role="button"
+                          tabIndex={0}
+                          aria-pressed={isCardFlipped}
+                          aria-label={`Flashcard ${cardIndex + 1} of ${activeKit.flashcards.length}: ${card.concept}. ${isCardFlipped ? 'Showing answer' : 'Showing question'}. Press Enter or Space to flip.`}
                           onClick={() => setIsCardFlipped((f) => !f)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setIsCardFlipped((f) => !f);
+                            }
+                          }}
                           className={`min-h-[300px] rounded-3xl p-6 sm:p-8 border-2 cursor-pointer transition-all flex flex-col justify-between shadow-lg ${
                             isCardFlipped
                               ? 'bg-gradient-to-br from-[#1e1b4b] to-[#312e81] border-purple-400/50 text-white'
@@ -1353,7 +1393,7 @@ export default function StudyStudio({
                             <span className="px-3 py-1 rounded-full bg-white/10 text-[11px] font-bold">
                               Card {cardIndex + 1} of {activeKit.flashcards.length} • {card.concept}
                             </span>
-                            <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
                               <VoiceAssistant
                                 textToSpeak={isCardFlipped ? card.backAnswer : card.frontQuestion}
                               />
@@ -1598,7 +1638,7 @@ export default function StudyStudio({
                         </div>
 
                         {answerSubmitted && (
-                          <div className="p-4 rounded-xl bg-indigo-50/70 border border-indigo-200 text-xs text-charcoal/85 space-y-1">
+                          <div aria-live="polite" className="p-4 rounded-xl bg-indigo-50/70 border border-indigo-200 text-xs text-charcoal/85 space-y-1">
                             <div className="font-bold text-indigo-800 uppercase tracking-wider text-[11px]">
                               Answer Explanation
                             </div>
@@ -1667,7 +1707,12 @@ export default function StudyStudio({
                 )}
 
                 {/* Messages Container */}
-                <div className="h-[380px] overflow-y-auto p-4 rounded-2xl bg-surface-container-low border border-card-border space-y-3">
+                <div
+                  role="log"
+                  aria-live="polite"
+                  aria-label="Study material AI chat messages"
+                  className="h-[380px] overflow-y-auto p-4 rounded-2xl bg-surface-container-low border border-card-border space-y-3"
+                >
                   {activeChatMessages.map((msg) => (
                     <div
                       key={msg.id}
@@ -1730,6 +1775,7 @@ export default function StudyStudio({
                 >
                   <input
                     type="text"
+                    aria-label={`Ask a question about ${activeKit.title}`}
                     value={chatInput}
                     onChange={(e) => setChatInput(e.target.value)}
                     placeholder={`Ask any question about "${activeKit.title}"...`}

@@ -470,11 +470,13 @@ export default function Interactive3DViewer({
 
           {/* Snapshot */}
           <button
+            type="button"
+            aria-label="Download PNG Snapshot"
             onClick={handleTakeSnapshot}
             title="Download PNG Snapshot"
             className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl border border-slate-700 transition-all cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5" />
+            <Download className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
 
           {onMasterModel && !isMastered && (
@@ -492,6 +494,17 @@ export default function Interactive3DViewer({
       {/* Main 3D Canvas */}
       <canvas
         ref={canvasRef}
+        tabIndex={0}
+        role="application"
+        aria-label={`Interactive 3D viewer for ${modelName}. Use Arrow keys to rotate and plus or minus to zoom.`}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowLeft') setRotation((r) => ({ ...r, y: r.y - 0.15 }));
+          else if (e.key === 'ArrowRight') setRotation((r) => ({ ...r, y: r.y + 0.15 }));
+          else if (e.key === 'ArrowUp') setRotation((r) => ({ ...r, x: r.x - 0.15 }));
+          else if (e.key === 'ArrowDown') setRotation((r) => ({ ...r, x: r.x + 0.15 }));
+          else if (e.key === '+' || e.key === '=') setZoom((z) => Math.min(2.5, z + 0.2));
+          else if (e.key === '-') setZoom((z) => Math.max(0.6, z - 0.2));
+        }}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
@@ -502,9 +515,10 @@ export default function Interactive3DViewer({
       {/* Exploded View Slider Bar Overlay */}
       <div className="relative z-20 px-6 py-3 bg-slate-950/80 backdrop-blur-xl border-t border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-4">
         <div className="flex items-center gap-3 w-full sm:w-auto">
-          <Layers className="w-4 h-4 text-purple-400 shrink-0" />
-          <span className="text-xs font-semibold text-slate-300 whitespace-nowrap">Exploded View:</span>
+          <Layers className="w-4 h-4 text-purple-400 shrink-0" aria-hidden="true" />
+          <label htmlFor="exploded_view_slider" className="text-xs font-semibold text-slate-300 whitespace-nowrap">Exploded View:</label>
           <input
+            id="exploded_view_slider"
             type="range"
             min="1.0"
             max="2.5"
@@ -521,18 +535,22 @@ export default function Interactive3DViewer({
         {/* Zoom & Rotation Quick Buttons */}
         <div className="flex items-center gap-2">
           <button
+            type="button"
+            aria-label="Zoom In"
             onClick={() => setZoom((prev) => Math.min(2.5, prev + 0.2))}
             className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl border border-slate-700 transition-all cursor-pointer"
             title="Zoom In"
           >
-            <ZoomIn className="w-3.5 h-3.5" />
+            <ZoomIn className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
           <button
+            type="button"
+            aria-label="Zoom Out"
             onClick={() => setZoom((prev) => Math.max(0.6, prev - 0.2))}
             className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl border border-slate-700 transition-all cursor-pointer"
             title="Zoom Out"
           >
-            <ZoomOut className="w-3.5 h-3.5" />
+            <ZoomOut className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
           <button
             onClick={() => setAutoRotate(!autoRotate)}
@@ -555,10 +573,12 @@ export default function Interactive3DViewer({
               <h4 className="text-sm font-bold text-white">{activeHotspot.name}</h4>
             </div>
             <button
+              type="button"
+              aria-label="Close hotspot details"
               onClick={() => setActiveHotspot(null)}
               className="p-1 text-slate-400 hover:text-white rounded-lg bg-slate-800"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           </div>
 

@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { ClassLevel, SubjectName, StudyTask, Model3D, ChatMessage } from './types';
 import LandingPage from './components/LandingPage';
-import Dashboard from './components/Dashboard';
+
+const Dashboard = lazy(() => import('./components/Dashboard'));
 
 export default function App() {
   // Session registration state
@@ -549,29 +550,37 @@ export default function App() {
       {!isRegistered ? (
         <LandingPage onRegister={handleRegister} />
       ) : (
-        <Dashboard
-          userName={userName}
-          userEmail={userEmail}
-          classLevel={classLevel}
-          onLogout={handleLogout}
-          tasks={tasks}
-          onSaveTasks={saveTasks}
-          onSaveModels={saveModels}
-          onAddTask={handleAddTask}
-          onImportChapterPlanner={handleImportChapterPlanner}
-          onToggleTask={handleToggleTask}
-          onDeleteTask={handleDeleteTask}
-          onUpdateStudyTime={handleUpdateStudyTime}
-          totalStudyTime={totalStudyTime}
-          models={models}
-          onMasterModel={handleMasterModel}
-          onAddScannedModel={handleAddScannedModel}
-          chatHistory={chatHistory}
-          onSendChatMessage={handleSendChatMessage}
-          onImportTutorTasks={handleImportTutorTasks}
-          onClearChat={handleClearChat}
-          onRegenerateResponse={handleRegenerateResponse}
-        />
+        <Suspense
+          fallback={
+            <div role="status" className="min-h-screen flex items-center justify-center bg-[#fafafc] text-sm font-bold text-primary">
+              Loading LearnFlow workspace...
+            </div>
+          }
+        >
+          <Dashboard
+            userName={userName}
+            userEmail={userEmail}
+            classLevel={classLevel}
+            onLogout={handleLogout}
+            tasks={tasks}
+            onSaveTasks={saveTasks}
+            onSaveModels={saveModels}
+            onAddTask={handleAddTask}
+            onImportChapterPlanner={handleImportChapterPlanner}
+            onToggleTask={handleToggleTask}
+            onDeleteTask={handleDeleteTask}
+            onUpdateStudyTime={handleUpdateStudyTime}
+            totalStudyTime={totalStudyTime}
+            models={models}
+            onMasterModel={handleMasterModel}
+            onAddScannedModel={handleAddScannedModel}
+            chatHistory={chatHistory}
+            onSendChatMessage={handleSendChatMessage}
+            onImportTutorTasks={handleImportTutorTasks}
+            onClearChat={handleClearChat}
+            onRegenerateResponse={handleRegenerateResponse}
+          />
+        </Suspense>
       )}
     </>
   );

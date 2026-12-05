@@ -498,6 +498,15 @@ export default function ScanLearn({ selectedSubject, classLevel, onScanComplete,
             /* UPLOADER / SIMULATOR EMPTY VIEW */
             <form onSubmit={triggerScan} className="space-y-5">
               <div
+                role="button"
+                tabIndex={0}
+                aria-label="Upload study book PDF or notes image"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    document.getElementById('file_upload_scan')?.click();
+                  }
+                }}
                 onDragEnter={handleDrag}
                 onDragOver={handleDrag}
                 onDragLeave={handleDrag}
@@ -515,8 +524,9 @@ export default function ScanLearn({ selectedSubject, classLevel, onScanComplete,
                 <input 
                   type="file"
                   id="file_upload_scan"
+                  aria-label="Select study book PDF or notes image"
                   accept="application/pdf,image/*"
-                  className="hidden"
+                  className="sr-only"
                   onChange={(e) => {
                     const file = e.target.files?.[0];
                     if (file) {
@@ -543,7 +553,7 @@ export default function ScanLearn({ selectedSubject, classLevel, onScanComplete,
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-primary mb-2 uppercase tracking-wider font-mono">
+                <label htmlFor="textarea_scan_prompt" className="block text-xs font-bold text-primary mb-2 uppercase tracking-wider font-mono">
                   Textbook Chapter, Syllabus Topic, or Diagram Paragraph
                 </label>
                 <textarea

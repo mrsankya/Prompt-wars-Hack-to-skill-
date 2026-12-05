@@ -1,7 +1,8 @@
 import React from 'react';
-import { Download, FileText, Printer, Sparkles, CheckCircle2 } from 'lucide-react';
+import { Printer } from 'lucide-react';
 import { NcertChapter } from '../ncertData';
 import { ClassLevel, SubjectName } from '../types';
+import { escapeHtml } from '../utils/safeHtml';
 
 interface PDFExporterProps {
   chapter: NcertChapter;
@@ -18,14 +19,21 @@ export default function PDFExporter({
 }: PDFExporterProps) {
 
   const handlePrintPDF = () => {
-    const printWindow = window.open('', '_blank');
+    const printWindow = window.open('', '_blank', 'noopener,noreferrer');
     if (!printWindow) return;
+    printWindow.opener = null;
+
+    const safeSubject = escapeHtml(subject);
+    const safeClassLevel = escapeHtml(classLevel);
+    const safeTitle = escapeHtml(chapter.title);
+    const safeNumber = escapeHtml(String(chapter.number));
 
     const htmlContent = `
       <!DOCTYPE html>
-      <html>
+      <html lang="en">
       <head>
-        <title>LearnFlow AR - ${subject} Class ${classLevel} - Chapter ${chapter.number}: ${chapter.title}</title>
+        <meta charset="UTF-8" />
+        <title>LearnFlow AR - ${safeSubject} Class ${safeClassLevel} - Chapter ${safeNumber}: ${safeTitle}</title>
         <style>
           body {
             font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
@@ -105,33 +113,33 @@ export default function PDFExporter({
       </head>
       <body>
         <div class="header">
-          <div class="logo">LearnFlow AR 📚</div>
-          <div class="badge">Class ${classLevel} ${subject}</div>
+          <div class="logo">LearnFlow AR</div>
+          <div class="badge">Class ${safeClassLevel} ${safeSubject}</div>
         </div>
 
-        <h1>Chapter ${chapter.number}: ${chapter.title}</h1>
-        <div class="meta">NCERT Curriculum Revision Summary & Formula Sheet</div>
+        <h1>Chapter ${safeNumber}: ${safeTitle}</h1>
+        <div class="meta">NCERT Curriculum Revision Summary &amp; Formula Sheet</div>
 
         <div class="section">
-          <div class="section-title">📌 Core Topics Covered</div>
+          <div class="section-title">Core Topics Covered</div>
           <ul>
-            ${chapter.topics.map(t => `<li><strong>${t}</strong>: Essential concept tested in CBSE/NEET/JEE.</li>`).join('')}
+            ${chapter.topics.map(t => `<li><strong>${escapeHtml(t)}</strong>: Essential concept tested in CBSE/NEET/JEE.</li>`).join('')}
           </ul>
         </div>
 
         <div class="section">
-          <div class="section-title">💡 Academic Summary & High-Yield Notes</div>
+          <div class="section-title">Academic Summary &amp; High-Yield Notes</div>
           <p>
-            Chapter <strong>"${chapter.title}"</strong> is a core foundation block for Class ${classLevel} ${subject}.
+            Chapter <strong>"${safeTitle}"</strong> is a core foundation block for Class ${safeClassLevel} ${safeSubject}.
             Students should prioritize quantitative formulas, structural diagrams, and analytical derivations.
           </p>
         </div>
 
         ${customNotes.length > 0 ? `
           <div class="section">
-            <div class="section-title">✏️ Your Personal Highlighted Notes</div>
+            <div class="section-title">Your Personal Highlighted Notes</div>
             <ul>
-              ${customNotes.map(n => `<li>${n}</li>`).join('')}
+              ${customNotes.map(n => `<li>${escapeHtml(n)}</li>`).join('')}
             </ul>
           </div>
         ` : ''}

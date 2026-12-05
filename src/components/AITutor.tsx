@@ -542,7 +542,7 @@ export default function AITutor({
       )}
 
       {/* Chat Messages */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-surface-container-low">
+      <div role="log" aria-live="polite" aria-label="AI Tutor conversation" className="flex-1 overflow-y-auto p-4 space-y-4 bg-surface-container-low">
         {chatHistory.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center p-6 animate-fade-in">
             <Sparkles className="w-10 h-10 text-secondary mb-3 animate-bounce" style={{ animationDuration: '3s' }} />
@@ -737,12 +737,13 @@ export default function AITutor({
       {/* Input bar */}
       <form onSubmit={handleSubmit} className="p-3 border-t border-card-border flex gap-2 bg-white">
         {setActiveAttachment && (
-          <label className="bg-surface-container border border-card-border hover:bg-surface-container-high text-primary p-2.5 rounded-lg cursor-pointer transition-all flex items-center justify-center shrink-0 shadow-3xs" title="Attach PDF or Image">
-            <Paperclip className="w-4 h-4 text-[#fe6a34]" />
+          <label className="bg-surface-container border border-card-border hover:bg-surface-container-high text-primary p-2.5 rounded-lg cursor-pointer transition-all flex items-center justify-center shrink-0 shadow-3xs focus-within:ring-2 focus-within:ring-[#fe6a34]" title="Attach PDF or Image">
+            <Paperclip className="w-4 h-4 text-[#fe6a34]" aria-hidden="true" />
             <input 
               type="file" 
+              aria-label="Attach PDF or Image"
               accept="application/pdf,image/*" 
-              className="hidden" 
+              className="sr-only" 
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 if (file) {
@@ -770,6 +771,7 @@ export default function AITutor({
         )}
         <input
           type="text"
+          aria-label={activeAttachment ? `Ask a question about ${activeAttachment.name}` : `Ask a study question about ${selectedSubject}`}
           placeholder={activeAttachment ? `Ask a question about ${activeAttachment.name}...` : `Ask about ${selectedSubject}... (e.g., Explain cell walls vs cell membranes)`}
           value={inputText}
           onChange={(e) => setInputText(e.target.value)}
@@ -779,11 +781,12 @@ export default function AITutor({
         />
         <button
           type="submit"
+          aria-label="Send message"
           disabled={(!inputText.trim() && !activeAttachment) || isSending}
           className="bg-primary hover:bg-primary-light disabled:bg-primary/50 text-white p-2.5 rounded-lg cursor-pointer transition-all flex items-center justify-center shrink-0 shadow-xs"
           id="btn_send_tutor_msg"
         >
-          <Send className="w-4 h-4" />
+          <Send className="w-4 h-4" aria-hidden="true" />
         </button>
       </form>
     </div>

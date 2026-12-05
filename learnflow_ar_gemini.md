@@ -11,7 +11,7 @@ LearnFlow AR is an AI-powered study platform built for **Hack2Skill Prompt Wars*
   - Frontend: React 19, TypeScript, Vite 6, Tailwind CSS v4, Motion, Lucide icons
   - Backend / Server: Express (`server.ts` + `server/studyStudio.ts`) running with `tsx` in dev mode
   - Document & Video Parsers: `pdf-parse`, `mammoth` (DOCX), `adm-zip` (PPTX slide/notes XML extraction), `multer`, YouTube caption/oEmbed extractor
-  - Database: MongoDB Atlas (`sanketbhende0_db_user` on `cluster1.xnt7uvf.mongodb.net/learnflow`)
+  - Database: MongoDB Atlas (configured via `MONGODB_URI` environment variable)
   - AI Integration: `@google/genai` (Google Gemini SDK, `gemini-2.5-flash` / `gemini-2.0-flash` + offline content-aware parser fallback)
 
 ## Live Deployment & Connectivity
@@ -44,7 +44,7 @@ LearnFlow AR is an AI-powered study platform built for **Hack2Skill Prompt Wars*
 
 ## Completed Feature Roadmap Progress
 1. ✅ **Module 1: Admin Management Panel (`/admin`) & Auth Guard**
-   - Admin Security PIN/Password guard (Default PINs: `admin` or `9822725265`).
+   - Admin Security PIN/Password guard configured via `ADMIN_PIN` environment variable (`/api/admin/verify`).
    - Student Account Management, Curriculum Editor, 3D Asset Manager, AI Tuning, and Backup/Restore.
 2. ✅ **Module 2: AI Quizzes, Revision Flashcards & Voice Assistant**
    - MCQ Quiz Generator (`AIQuizGenerator.tsx`), Flashcards (`AIFlashcards.tsx`), and Voice Assistant (`VoiceAssistant.tsx`).

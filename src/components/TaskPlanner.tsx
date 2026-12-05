@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { StudyTask, SubjectName, ClassLevel } from '../types';
 import { NcertChapter } from '../ncertData';
+import FormattedText from './FormattedText';
 import { 
   CheckSquare, 
   Square, 
@@ -608,19 +609,21 @@ export default function TaskPlanner({
                             return (
                               <div key={idx} className="border border-card-border rounded-lg bg-surface-container-low overflow-hidden transition-all">
                                 <button
+                                  type="button"
+                                  aria-expanded={isExpanded}
                                   onClick={() => setExpandedConceptIdx(isExpanded ? null : idx)}
                                   className="w-full flex items-center justify-between p-3 text-left hover:bg-slate-50 transition-colors font-semibold text-xs text-primary"
                                 >
                                   <span className="truncate">{item.concept}</span>
                                   {isExpanded ? (
-                                    <ChevronUp className="w-4 h-4 text-charcoal/50 shrink-0" />
+                                    <ChevronUp className="w-4 h-4 text-charcoal/50 shrink-0" aria-hidden="true" />
                                   ) : (
-                                    <ChevronDown className="w-4 h-4 text-charcoal/50 shrink-0" />
+                                    <ChevronDown className="w-4 h-4 text-charcoal/50 shrink-0" aria-hidden="true" />
                                   )}
                                 </button>
                                 {isExpanded && (
                                   <div className="p-3.5 pt-0 border-t border-card-border/60 bg-white text-xs text-charcoal/80 leading-relaxed space-y-2 animate-fade-in">
-                                    <p dangerouslySetInnerHTML={{ __html: item.explanation.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>') }} />
+                                    <p><FormattedText text={item.explanation} /></p>
                                   </div>
                                 )}
                               </div>
@@ -643,21 +646,23 @@ export default function TaskPlanner({
                             return (
                               <div key={idx} className="border border-card-border rounded-lg bg-white overflow-hidden transition-all">
                                 <button
+                                  type="button"
+                                  aria-expanded={isExpanded}
                                   onClick={() => setExpandedQuestionIdx(isExpanded ? null : idx)}
                                   className="w-full flex items-center justify-between p-3.5 text-left hover:bg-slate-50/50 transition-colors text-xs font-bold text-primary"
                                 >
                                   <span className="leading-snug pr-4">{item.question}</span>
                                   {isExpanded ? (
-                                    <ChevronUp className="w-4 h-4 text-charcoal/50 shrink-0" />
+                                    <ChevronUp className="w-4 h-4 text-charcoal/50 shrink-0" aria-hidden="true" />
                                   ) : (
-                                    <ChevronDown className="w-4 h-4 text-charcoal/50 shrink-0" />
+                                    <ChevronDown className="w-4 h-4 text-charcoal/50 shrink-0" aria-hidden="true" />
                                   )}
                                 </button>
                                 {isExpanded && (
                                   <div className="p-4 pt-1.5 border-t border-card-border/60 bg-slate-50 text-xs text-charcoal/85 leading-relaxed space-y-2.5 animate-fade-in">
                                     <div className="flex items-start gap-1.5 bg-emerald-50/60 border border-emerald-100/50 p-2.5 rounded-lg">
                                       <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded uppercase font-mono tracking-wider mt-0.5 shrink-0">Model Solution</span>
-                                      <p className="text-[11px] font-medium leading-relaxed" dangerouslySetInnerHTML={{ __html: item.answer.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>') }} />
+                                      <p className="text-[11px] font-medium leading-relaxed"><FormattedText text={item.answer} /></p>
                                     </div>
                                   </div>
                                 )}
@@ -845,24 +850,35 @@ export default function TaskPlanner({
 
       {/* CHAPTER PLANNER POPUP MODAL */}
       {showChapterPopup && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fade-in" id="chapter_planner_modal">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="chapter_planner_modal_title"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && !isGeneratingPlan) setShowChapterPopup(false);
+          }}
+          className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fade-in"
+          id="chapter_planner_modal"
+        >
           <div className="bg-white rounded-xl border border-card-border shadow-2xl max-w-md w-full overflow-hidden transform transition-all scale-100">
             {/* Header */}
             <div className="bg-[#001736] p-4 text-white flex justify-between items-center border-b border-[#00275c]">
               <div className="flex items-center gap-2">
-                <Sparkles className="w-5 h-5 text-secondary animate-pulse" />
+                <Sparkles className="w-5 h-5 text-secondary animate-pulse" aria-hidden="true" />
                 <div>
-                  <h3 className="font-bold text-sm">Chapter-wise Study Planner</h3>
+                  <h3 id="chapter_planner_modal_title" className="font-bold text-sm">Chapter-wise Study Planner</h3>
                   <p className="text-[10px] text-white/70">Class {classLevel} • {selectedSubject}</p>
                 </div>
               </div>
               <button 
+                type="button"
+                aria-label="Close chapter planner modal"
                 onClick={() => setShowChapterPopup(false)}
                 disabled={isGeneratingPlan}
                 className="text-white/70 hover:text-white hover:bg-white/10 rounded-full p-1 cursor-pointer transition-colors disabled:opacity-40"
                 id="close_chapter_modal"
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
 
@@ -889,7 +905,7 @@ export default function TaskPlanner({
               ) : (
                 <>
                   <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-primary block">Select textbook chapter:</label>
+                    <label htmlFor="select_chapter_dropdown" className="text-xs font-bold text-primary block">Select textbook chapter:</label>
                     <select
                       value={selectedChapterId}
                       onChange={(e) => setSelectedChapterId(e.target.value)}
