@@ -1,0 +1,8 @@
+{
+  "name": "LearnFlow AR — AI Study Studio",
+  "author": "Mr. Sanket Bhende",
+  "event": "Hack2Skill Prompt Wars",
+  "description": "An AI-powered study platform built for Hack2Skill Prompt Wars by Mr. Sanket Bhende that transforms YouTube videos, documents (PDF, PPT, DOCX), and pasted notes into structured notes, flashcards, MCQ quizzes, and grounded AI chat.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
