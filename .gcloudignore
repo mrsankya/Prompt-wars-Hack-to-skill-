@@ -1,0 +1,26 @@
+# Files excluded when deploying with `gcloud run deploy --source .`
+.gcloudignore
+.git/
+.gitignore
+.wrangler/
+.DS_Store
+
+# Dependencies and local build outputs (rebuilt cleanly inside Docker)
+node_modules/
+dist/
+dist-server/
+build/
+coverage/
+
+# Secrets and local environment files (configure via Cloud Run env vars / secrets)
+.env
+.env.*
+!.env.example
+
+# Logs and local docs/scripts not required for Cloud Build
+*.log
+npm-debug.log*
+screenshots/
+*.bat
+*.md
+tests/

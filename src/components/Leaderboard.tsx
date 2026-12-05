@@ -1,22 +1,12 @@
-import React, { useState } from 'react';
-import { 
-  Trophy, 
-  Award, 
-  Flame, 
-  Zap, 
-  Sparkles, 
-  Star, 
-  Medal, 
-  Users, 
-  Clock, 
-  CheckCircle2, 
-  Search, 
-  GraduationCap, 
-  Crown,
-  ChevronRight,
-  ShieldCheck
+import { useState } from 'react';
+import {
+  Trophy,
+  Award,
+  Flame,
+  Medal,
+  Crown
 } from 'lucide-react';
-import { ClassLevel, StudentUser } from '../types';
+import { ClassLevel } from '../types';
 
 export interface AchievementBadge {
   id: string;
@@ -31,7 +21,7 @@ export interface AchievementBadge {
 
 interface LeaderboardProps {
   currentUserName: string;
-  currentUserEmail: string;
+  currentUserEmail?: string;
   currentClass: ClassLevel;
   totalXP: number;
   userLevel: number;
@@ -43,7 +33,6 @@ interface LeaderboardProps {
 
 export default function Leaderboard({
   currentUserName,
-  currentUserEmail,
   currentClass,
   totalXP,
   userLevel,
@@ -181,20 +170,20 @@ export default function Leaderboard({
     <div className="max-w-5xl mx-auto space-y-8 animate-fade-in">
       {/* Top Banner Card */}
       <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-6 sm:p-8 backdrop-blur-xl relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-64 h-64 bg-amber-500/10 rounded-full blur-3xl pointer-events-none"></div>
+        <div aria-hidden="true" className="absolute top-0 right-0 w-64 h-64 bg-amber-500/10 rounded-full blur-3xl pointer-events-none"></div>
 
         <div className="flex flex-col md:flex-row items-center justify-between gap-6 relative z-10">
           <div className="flex items-center gap-4">
             <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-amber-500 to-orange-500 p-0.5 shadow-lg shadow-amber-500/20 shrink-0">
               <div className="w-full h-full bg-slate-950 rounded-[14px] flex items-center justify-center text-amber-400">
-                <Trophy className="w-8 h-8 animate-pulse" />
+                <Trophy className="w-8 h-8 animate-pulse" aria-hidden="true" />
               </div>
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-2xl font-extrabold text-white">Student Leaderboard & Badges</h1>
+                <h2 className="text-2xl font-extrabold text-white">Student Leaderboard & Badges</h2>
                 <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/10 border border-amber-500/30 text-amber-400 flex items-center gap-1">
-                  <Flame className="w-3.5 h-3.5 text-amber-400 fill-amber-400" />
+                  <Flame className="w-3.5 h-3.5 text-amber-400 fill-amber-400" aria-hidden="true" />
                   {streakDays} Day Streak!
                 </span>
               </div>
@@ -214,8 +203,17 @@ export default function Leaderboard({
       </div>
 
       {/* Sub Tabs: Leaderboard vs Badges */}
-      <div className="flex items-center gap-3 border-b border-slate-800 pb-3">
+      <div
+        role="tablist"
+        aria-label="Leaderboard views"
+        className="flex items-center gap-3 border-b border-slate-800 pb-3"
+      >
         <button
+          type="button"
+          role="tab"
+          id="leaderboard_tab_rankings"
+          aria-selected={activeSubTab === 'leaderboard'}
+          aria-controls="leaderboard_panel_rankings"
           onClick={() => setActiveSubTab('leaderboard')}
           className={`px-5 py-2.5 rounded-2xl text-sm font-semibold transition-all flex items-center gap-2 cursor-pointer ${
             activeSubTab === 'leaderboard'
@@ -223,11 +221,16 @@ export default function Leaderboard({
               : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
           }`}
         >
-          <Trophy className="w-4 h-4" />
+          <Trophy className="w-4 h-4" aria-hidden="true" />
           <span>Top Learners</span>
         </button>
 
         <button
+          type="button"
+          role="tab"
+          id="leaderboard_tab_badges"
+          aria-selected={activeSubTab === 'badges'}
+          aria-controls="leaderboard_panel_badges"
           onClick={() => setActiveSubTab('badges')}
           className={`px-5 py-2.5 rounded-2xl text-sm font-semibold transition-all flex items-center gap-2 cursor-pointer ${
             activeSubTab === 'badges'
@@ -235,22 +238,29 @@ export default function Leaderboard({
               : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
           }`}
         >
-          <Award className="w-4 h-4" />
+          <Award className="w-4 h-4" aria-hidden="true" />
           <span>Achievement Badges ({badges.filter(b => b.unlocked).length}/{badges.length})</span>
         </button>
       </div>
 
       {/* SUB-TAB 1: LEADERBOARD RANKINGS */}
       {activeSubTab === 'leaderboard' && (
-        <div className="space-y-6 animate-fade-in">
+        <div
+          role="tabpanel"
+          id="leaderboard_panel_rankings"
+          aria-labelledby="leaderboard_tab_rankings"
+          className="space-y-6 animate-fade-in"
+        >
           {/* Grade Filter Bar */}
           <div className="flex items-center justify-between bg-slate-900/80 p-4 rounded-2xl border border-slate-800">
             <span className="text-xs font-semibold text-slate-400">Filter Ranking:</span>
-            <div className="flex gap-2">
+            <div role="group" aria-label="Filter ranking by grade" className="flex gap-2">
               {(['all', '11th', '12th'] as const).map((grade) => (
                 <button
                   key={grade}
-                  onClick={() => setSelectedGradeTab(grade as any)}
+                  type="button"
+                  aria-pressed={selectedGradeTab === grade}
+                  onClick={() => setSelectedGradeTab(grade)}
                   className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
                     selectedGradeTab === grade
                       ? 'bg-indigo-600 text-white shadow'
@@ -284,14 +294,14 @@ export default function Leaderboard({
                   }`}
                 >
                   {/* Top Rank Badge */}
-                  <div className="absolute top-4 right-4">
-                    {isFirst && <Crown className="w-7 h-7 text-amber-400 animate-bounce" />}
-                    {isSecond && <Medal className="w-6 h-6 text-slate-300" />}
-                    {isThird && <Medal className="w-6 h-6 text-amber-600" />}
+                  <div className="absolute top-4 right-4" aria-hidden="true">
+                    {isFirst && <Crown className="w-7 h-7 text-amber-400 animate-bounce" aria-hidden="true" />}
+                    {isSecond && <Medal className="w-6 h-6 text-slate-300" aria-hidden="true" />}
+                    {isThird && <Medal className="w-6 h-6 text-amber-600" aria-hidden="true" />}
                   </div>
 
                   <div className="pt-2">
-                    <div className={`w-16 h-16 rounded-full bg-gradient-to-tr ${entry.avatarBg} text-white font-extrabold flex items-center justify-center text-xl mx-auto shadow-lg shadow-indigo-500/20 mb-3`}>
+                    <div aria-hidden="true" className={`w-16 h-16 rounded-full bg-gradient-to-tr ${entry.avatarBg} text-white font-extrabold flex items-center justify-center text-xl mx-auto shadow-lg shadow-indigo-500/20 mb-3`}>
                       {entry.name.charAt(0)}
                     </div>
 
@@ -299,9 +309,9 @@ export default function Leaderboard({
                       Rank #{entry.rank}
                     </div>
 
-                    <h4 className="text-lg font-bold text-white">
+                    <h3 className="text-lg font-bold text-white">
                       {entry.name} {entry.isCurrentUser && '(You)'}
-                    </h4>
+                    </h3>
                     <p className="text-xs text-slate-400 font-medium">Class {entry.classLevel}</p>
                   </div>
 
@@ -331,7 +341,7 @@ export default function Leaderboard({
                     <span className="w-8 h-8 rounded-xl bg-slate-800 text-slate-300 font-mono text-xs font-bold flex items-center justify-center">
                       #{entry.rank}
                     </span>
-                    <div className={`w-10 h-10 rounded-full bg-gradient-to-tr ${entry.avatarBg} text-white font-bold flex items-center justify-center text-sm shadow`}>
+                    <div aria-hidden="true" className={`w-10 h-10 rounded-full bg-gradient-to-tr ${entry.avatarBg} text-white font-bold flex items-center justify-center text-sm shadow`}>
                       {entry.name.charAt(0)}
                     </div>
                     <div>
@@ -362,7 +372,12 @@ export default function Leaderboard({
 
       {/* SUB-TAB 2: ACHIEVEMENT BADGES */}
       {activeSubTab === 'badges' && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 animate-fade-in">
+        <div
+          role="tabpanel"
+          id="leaderboard_panel_badges"
+          aria-labelledby="leaderboard_tab_badges"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 animate-fade-in"
+        >
           {badges.map((badge) => (
             <div
               key={badge.id}
@@ -372,7 +387,7 @@ export default function Leaderboard({
             >
               <div>
                 <div className="flex items-center justify-between mb-4">
-                  <span className="text-4xl p-3 bg-slate-800/80 rounded-2xl border border-slate-700/80">
+                  <span aria-hidden="true" className="text-4xl p-3 bg-slate-800/80 rounded-2xl border border-slate-700/80">
                     {badge.icon}
                   </span>
                   <span className={`px-3 py-1 rounded-full text-xs font-semibold ${
@@ -384,7 +399,7 @@ export default function Leaderboard({
                   </span>
                 </div>
 
-                <h4 className="text-lg font-bold text-white mb-1">{badge.title}</h4>
+                <h3 className="text-lg font-bold text-white mb-1">{badge.title}</h3>
                 <p className="text-xs text-amber-400 font-mono mb-2">{badge.category}</p>
                 <p className="text-slate-400 text-xs leading-relaxed">{badge.description}</p>
               </div>
@@ -394,7 +409,14 @@ export default function Leaderboard({
                   <span>Progress</span>
                   <span className="font-bold text-slate-200">{badge.progress.toFixed(0)}%</span>
                 </div>
-                <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden border border-slate-700">
+                <div
+                  role="progressbar"
+                  aria-valuenow={Math.round(badge.progress)}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-label={`${badge.title} progress`}
+                  className="w-full bg-slate-800 h-2 rounded-full overflow-hidden border border-slate-700"
+                >
                   <div
                     className={`h-full transition-all duration-300 ${
                       badge.unlocked ? 'bg-amber-400 shadow-[0_0_8px_#fbbf24]' : 'bg-slate-600'

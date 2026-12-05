@@ -1,10 +1,10 @@
 import express from "express";
 import path from "path";
 import fs from "fs";
+import zlib from "zlib";
 import helmet from "helmet";
 import cors from "cors";
 import rateLimit from "express-rate-limit";
-import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
 import mongoose from "mongoose";
@@ -16,25 +16,36 @@ import {
   chatWithStudyMaterial,
   generateStandaloneFlashcards,
   generateStandaloneQuiz,
+  StudyValidationError,
 } from "./server/studyStudio";
 import { getSimulatedAnalysis } from "./server/simulatedAnalysis";
 import {
+  isSafeHttpUrl,
+  isSafeYouTubeThumbnailUrl,
   isValidSafeId,
   sanitizeString,
+  stripDangerousKeys,
   validateAttachedFile,
   validateChapterPayload,
   validateMessages,
   validateModel3DPayload,
+  validatePdfBase64,
   validateStatsPayload,
   validateStudentPayload,
   timingSafeEqualStrings,
   issueAdminToken,
+  revokeAdminToken,
+  verifyAdminToken,
+  extractBearerToken,
   requireAdminAuth,
 } from "./server/security";
 
 dotenv.config();
+mongoose.set("sanitizeFilter", true);
 
 const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+const OFF_TOPIC_REGEX =
+  /\b(movie|film|actor|actress|celebrity|gossip|politics|politician|election|hacking|hack|cracked|illegal|pirate|joke|funny story|standup|entertainment|pop star|gaming console|cheat code)\b/i;
 
 // MongoDB Mongoose Schemas
 let isMongoConnected = false;
@@ -95,6 +106,7 @@ const Model3DItemModel: mongoose.Model<any> =
   mongoose.model("Model3DItem", Model3DSchema);
 
 async function connectMongoDB() {
+  mongoose.set("sanitizeFilter", true);
   if (isMongoConnected) return;
   const uri = process.env.MONGODB_URI;
   if (!uri) {
@@ -125,15 +137,22 @@ function getGeminiClient(): GoogleGenAI | null {
       apiKey.trim() !== ""
     ) {
       try {
+        const trimmedKey = apiKey.trim();
+        const isVertexExpressKey = trimmedKey.startsWith("AQ.");
         aiClient = new GoogleGenAI({
-          apiKey: apiKey,
+          ...(isVertexExpressKey ? { vertexai: true } : {}),
+          apiKey: trimmedKey,
           httpOptions: {
             headers: {
               "User-Agent": "aistudio-build",
             },
           },
         });
-        console.log("Gemini client initialized successfully.");
+        console.log(
+          isVertexExpressKey
+            ? "Vertex AI Express Gemini client initialized successfully."
+            : "Gemini client initialized successfully."
+        );
       } catch (e) {
         console.error("Failed to initialize Gemini client:", e);
       }
@@ -355,13 +374,20 @@ function registerCoverRoutes(app: express.Express) {
     },
   ];
 
+  // Resolve cover image paths once at startup to avoid synchronous fs I/O on every request
   for (const mapping of coverMappings) {
+    let resolvedPath: string | null = null;
+    for (const candidate of mapping.candidates) {
+      const candidatePath = path.join(process.cwd(), candidate);
+      if (fs.existsSync(candidatePath)) {
+        resolvedPath = candidatePath;
+        break;
+      }
+    }
     const handler = (_req: express.Request, res: express.Response) => {
-      for (const candidate of mapping.candidates) {
-        const filePath = path.join(process.cwd(), candidate);
-        if (fs.existsSync(filePath)) {
-          return res.sendFile(filePath);
-        }
+      if (resolvedPath) {
+        res.setHeader("Cache-Control", "public, max-age=86400");
+        return res.sendFile(resolvedPath);
       }
       return res.status(404).send(mapping.notFoundMsg);
     };
@@ -380,9 +406,31 @@ export async function createApp(options?: { enableVite?: boolean; connectDb?: bo
   }
 
   const app = express();
+  const trustProxy = Number(process.env.TRUST_PROXY ?? 1);
+  app.set("trust proxy", Number.isFinite(trustProxy) ? trustProxy : 1);
   app.disable("x-powered-by");
 
-  // Security Headers via Helmet
+  // Lightweight gzip compression for JSON & text responses > 1 KB (zero extra deps)
+  app.use((req, res, next) => {
+    const acceptEncoding = req.header("Accept-Encoding") || "";
+    if (!/\bgzip\b/i.test(acceptEncoding)) return next();
+
+    const originalJson = res.json.bind(res);
+    res.json = ((body: unknown) => {
+      const payload = JSON.stringify(body);
+      if (payload.length < 1024 || res.headersSent) {
+        return originalJson(body);
+      }
+      const compressed = zlib.gzipSync(Buffer.from(payload, "utf8"));
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.setHeader("Content-Encoding", "gzip");
+      res.setHeader("Vary", "Accept-Encoding");
+      return res.send(compressed);
+    }) as typeof res.json;
+    next();
+  });
+
+  // Security Headers via Helmet + Permissions-Policy
   app.use(
     helmet({
       contentSecurityPolicy:
@@ -390,42 +438,79 @@ export async function createApp(options?: { enableVite?: boolean; connectDb?: bo
           ? {
               directives: {
                 defaultSrc: ["'self'"],
-                scriptSrc: ["'self'", "'unsafe-inline'"],
+                scriptSrc: ["'self'"],
                 styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
                 fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"],
-                imgSrc: ["'self'", "data:", "blob:", "https://i.ytimg.com", "https://github.com"],
+                imgSrc: ["'self'", "data:", "blob:", "https://i.ytimg.com", "https://img.youtube.com"],
                 frameSrc: ["'self'", "https://www.youtube.com", "https://www.youtube-nocookie.com"],
                 connectSrc: ["'self'"],
                 mediaSrc: ["'self'", "blob:"],
+                objectSrc: ["'none'"],
+                baseUri: ["'self'"],
+                formAction: ["'self'"],
+                frameAncestors: ["'none'"],
               },
             }
           : false,
       crossOriginEmbedderPolicy: false,
+      referrerPolicy: { policy: "strict-origin-when-cross-origin" },
+      strictTransportSecurity: {
+        maxAge: 31536000,
+        includeSubDomains: true,
+      },
     })
   );
 
-  // Scoped CORS allowlist
+  app.use((_req, res, next) => {
+    res.setHeader(
+      "Permissions-Policy",
+      "camera=(self), microphone=(self), geolocation=(), payment=(), usb=()"
+    );
+    next();
+  });
+
+  // Scoped CORS allowlist (localhost allowed only outside production)
+  const isProd = process.env.NODE_ENV === "production";
   const allowedOrigins = new Set<string>(
     [
       process.env.APP_URL,
       "https://learn-flow.pages.dev",
-      "http://localhost:3000",
-      "http://localhost:5173",
-      "http://localhost:7676",
-      "http://127.0.0.1:3000",
-      "http://127.0.0.1:7676",
+      ...(!isProd
+        ? [
+            "http://localhost:3000",
+            "http://localhost:5173",
+            "http://localhost:7676",
+            "http://127.0.0.1:3000",
+            "http://127.0.0.1:7676",
+          ]
+        : []),
     ].filter((v): v is string => Boolean(v && v.trim()))
   );
 
   app.use(
-    cors({
-      origin(origin, callback) {
-        if (!origin || allowedOrigins.has(origin) || origin.endsWith(".learn-flow.pages.dev")) {
-          return callback(null, true);
+    cors((req, callback) => {
+      const origin = req.header("Origin");
+      if (!origin) {
+        return callback(null, { origin: true, credentials: true });
+      }
+      if (allowedOrigins.has(origin)) {
+        return callback(null, { origin: true, credentials: true });
+      }
+      try {
+        const parsed = new URL(origin);
+        if (parsed.protocol === "https:" && parsed.hostname.endsWith(".learn-flow.pages.dev")) {
+          return callback(null, { origin: true, credentials: true });
         }
-        return callback(new Error("CORS policy: origin not allowed."));
-      },
-      credentials: true,
+        const host = req.header("Host");
+        const expectedProtocol =
+          req.secure || req.header("x-forwarded-proto") === "https" ? "https:" : "http:";
+        if (host && parsed.host === host && parsed.protocol === expectedProtocol) {
+          return callback(null, { origin: true, credentials: true });
+        }
+      } catch {
+        // Invalid Origin URL falls through to reject
+      }
+      return callback(new Error("CORS policy: origin not allowed."));
     })
   );
 
@@ -447,6 +532,15 @@ export async function createApp(options?: { enableVite?: boolean; connectDb?: bo
     skip: () => isTest,
     message: { error: "AI request rate limit reached. Please wait a few minutes." },
   });
+  const adminAuthLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 5,
+    skipSuccessfulRequests: true,
+    standardHeaders: true,
+    legacyHeaders: false,
+    skip: () => isTest && process.env.ENABLE_TEST_RATE_LIMIT !== "true",
+    message: { error: "Too many failed admin login attempts. Please wait 15 minutes." },
+  });
   app.use("/api/", apiLimiter);
 
   // Strict JSON body limit by default (1mb); attachment routes opt into 15mb
@@ -463,6 +557,12 @@ export async function createApp(options?: { enableVite?: boolean; connectDb?: bo
       return largeJsonParser(req, res, next);
     }
     return defaultJsonParser(req, res, next);
+  });
+
+  // Strip prototype-pollution keys from JSON bodies
+  app.use((req, _res, next) => {
+    stripDangerousKeys(req.body);
+    next();
   });
 
   // Multer upload configuration with extension & MIME allowlist
@@ -488,15 +588,19 @@ export async function createApp(options?: { enableVite?: boolean; connectDb?: bo
     });
   });
 
-  // Admin PIN verification endpoint (compares against process.env.ADMIN_PIN using timing-safe check)
-  app.post("/api/admin/verify", aiLimiter, (req, res) => {
+  // Admin PIN verification, session check & revocation endpoints
+  app.post("/api/admin/verify", adminAuthLimiter, (req, res) => {
     const pin = sanitizeString(req.body?.pin, 100);
     const configuredPin = (process.env.ADMIN_PIN || "").trim();
 
-    if (!configuredPin) {
+    if (
+      !configuredPin ||
+      (process.env.NODE_ENV === "production" &&
+        (configuredPin.length < 8 || configuredPin.toUpperCase().includes("CHANGE_THIS")))
+    ) {
       return res.status(503).json({
         configured: false,
-        error: "Server ADMIN_PIN is not configured. Set ADMIN_PIN in environment variables.",
+        error: "Server ADMIN_PIN is not configured securely. Set a strong ADMIN_PIN in environment variables.",
       });
     }
 
@@ -511,7 +615,23 @@ export async function createApp(options?: { enableVite?: boolean; connectDb?: bo
     });
   });
 
-  // MongoDB Student Accounts API (admin-protected read, validated writes)
+  app.get("/api/admin/session", (req, res) => {
+    const token = extractBearerToken(req);
+    if (!verifyAdminToken(token)) {
+      return res.status(401).json({ authenticated: false });
+    }
+    return res.json({ authenticated: true });
+  });
+
+  app.post("/api/admin/logout", (req, res) => {
+    const token = extractBearerToken(req);
+    if (token) {
+      revokeAdminToken(token);
+    }
+    return res.json({ authenticated: false, status: "logged_out" });
+  });
+
+  // MongoDB Student Accounts API (admin-protected reads & stats updates, non-overwriting registration)
   app.get("/api/students", requireAdminAuth, async (_req, res) => {
     if (!isMongoConnected) {
       return res.json([]);
@@ -531,16 +651,17 @@ export async function createApp(options?: { enableVite?: boolean; connectDb?: bo
       return res.status(400).json({ error: validation.error });
     }
     if (!isMongoConnected) {
-      return res.json({ status: "skipped_no_mongo", student: validation.data });
+      return res.status(201).json({ status: "skipped_no_mongo" });
     }
     try {
       const { id, name, email, classLevel, targetExam } = validation.data;
-      const updated = await StudentModel.findOneAndUpdate(
+      // Use $setOnInsert so unauthenticated callers cannot overwrite existing student profiles
+      await StudentModel.updateOne(
         { email },
-        { $set: { id, name, email, classLevel, targetExam } },
-        { upsert: true, new: true, runValidators: true }
-      ).lean();
-      res.json(updated);
+        { $setOnInsert: { id, name, email, classLevel, targetExam } },
+        { upsert: true, runValidators: true }
+      );
+      res.status(201).json({ status: "registered" });
     } catch (e) {
       console.error("Failed to save student:", e);
       res.status(500).json({ error: "Failed to save student profile." });
@@ -552,13 +673,17 @@ export async function createApp(options?: { enableVite?: boolean; connectDb?: bo
     if (!validation.valid || !validation.data) {
       return res.status(400).json({ error: validation.error });
     }
+    const token = extractBearerToken(req);
+    if (!verifyAdminToken(token)) {
+      return res.status(401).json({ error: "Authentication required to update student statistics." });
+    }
     if (!isMongoConnected) return res.json({ status: "ok" });
     try {
       const { email, addStudyTimeSeconds, completedTasksCount, masteredModelsCount } =
         validation.data;
-      const updateObj: Record<string, any> = {};
+      const updateObj: Record<string, Record<string, number>> = {};
       if (addStudyTimeSeconds) updateObj.$inc = { totalStudyTimeSeconds: addStudyTimeSeconds };
-      const setObj: Record<string, any> = {};
+      const setObj: Record<string, number> = {};
       if (completedTasksCount !== undefined) setObj.completedTasksCount = completedTasksCount;
       if (masteredModelsCount !== undefined) setObj.masteredModelsCount = masteredModelsCount;
       if (Object.keys(setObj).length > 0) updateObj.$set = setObj;
@@ -567,11 +692,8 @@ export async function createApp(options?: { enableVite?: boolean; connectDb?: bo
         return res.status(400).json({ error: "No stats fields provided." });
       }
 
-      const student = await StudentModel.findOneAndUpdate({ email }, updateObj, {
-        new: true,
-        runValidators: true,
-      }).lean();
-      res.json(student);
+      await StudentModel.updateOne({ email }, updateObj, { runValidators: true });
+      res.json({ status: "ok" });
     } catch (e) {
       console.error("Failed to update student stats:", e);
       res.status(500).json({ error: "Failed to update student statistics." });
@@ -698,31 +820,7 @@ export async function createApp(options?: { enableVite?: boolean; connectDb?: bo
       }
 
       const lowerPrompt = lastMessage.toLowerCase();
-      const offTopicWords = [
-        "movie",
-        "film",
-        "actor",
-        "actress",
-        "celebrity",
-        "gossip",
-        "politics",
-        "politician",
-        "election",
-        "hacking",
-        "hack",
-        "cracked",
-        "illegal",
-        "pirate",
-        "joke",
-        "funny story",
-        "standup",
-        "entertainment",
-        "pop star",
-        "gaming console",
-        "cheat code",
-      ];
-
-      const isOffTopic = offTopicWords.some((word) => new RegExp(`\\b${word}\\b`, "i").test(lowerPrompt));
+      const isOffTopic = OFF_TOPIC_REGEX.test(lowerPrompt);
       if (
         isOffTopic &&
         !lowerPrompt.includes("science") &&
@@ -816,7 +914,11 @@ Whenever the student asks about a concept, topic, or how to study something, you
     const chapterNumber = Number(req.body?.chapterNumber) || 1;
     const chapterTitle = sanitizeString(req.body?.chapterTitle, 200) || "Core Chapter";
     const topics = Array.isArray(req.body?.topics)
-      ? req.body.topics.filter((t: unknown): t is string => typeof t === "string").slice(0, 20)
+      ? req.body.topics
+          .filter((t: unknown): t is string => typeof t === "string")
+          .slice(0, 20)
+          .map((t: string) => sanitizeString(t, 160))
+          .filter(Boolean)
       : [];
 
     const buildStandardStudyPlan = () => [
@@ -959,9 +1061,13 @@ Return strictly valid JSON with title, summary, importantPoints, definitions, ke
         wordCount,
         charCount: extracted.text.length,
       });
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("YouTube extract error:", error);
-      res.status(400).json({ error: error?.message || "Failed to extract YouTube video content." });
+      const message =
+        error instanceof StudyValidationError
+          ? error.message
+          : "Failed to extract YouTube video content.";
+      res.status(400).json({ error: message });
     }
   });
 
@@ -973,9 +1079,13 @@ Return strictly valid JSON with title, summary, importantPoints, definitions, ke
       }
       const extracted = await extractDocumentContent(file.buffer, file.originalname, file.mimetype);
       res.json(extracted);
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Document extract error:", error);
-      res.status(400).json({ error: error?.message || "Failed to extract text from document." });
+      const message =
+        error instanceof StudyValidationError
+          ? error.message
+          : "Failed to extract text from document.";
+      res.status(400).json({ error: message });
     }
   });
 
@@ -991,8 +1101,12 @@ Return strictly valid JSON with title, summary, importantPoints, definitions, ke
 
       let text = typeof req.body?.text === "string" ? req.body.text.slice(0, 120000) : "";
       let title = sanitizeString(req.body?.title, 200);
-      let pdfBase64 = typeof req.body?.pdfBase64 === "string" ? req.body.pdfBase64 : "";
-      let sourceMeta: Record<string, any> = {};
+      const pdfValidation = validatePdfBase64(req.body?.pdfBase64);
+      if (!pdfValidation.valid) {
+        return res.status(400).json({ error: pdfValidation.error });
+      }
+      let pdfBase64 = pdfValidation.value || "";
+      let sourceMeta: Record<string, string | number | boolean | undefined> = {};
 
       if (req.body?.sourceMeta) {
         try {
@@ -1000,8 +1114,21 @@ Return strictly valid JSON with title, summary, importantPoints, definitions, ke
             typeof req.body.sourceMeta === "string"
               ? JSON.parse(req.body.sourceMeta)
               : req.body.sourceMeta;
+          stripDangerousKeys(parsedMeta);
           if (parsedMeta && typeof parsedMeta === "object" && !Array.isArray(parsedMeta)) {
-            sourceMeta = parsedMeta;
+            const raw = parsedMeta as Record<string, unknown>;
+            sourceMeta = {
+              label: sanitizeString(raw.label, 200) || undefined,
+              url: isSafeHttpUrl(raw.url) ? raw.url.trim() : undefined,
+              videoId: isValidSafeId(raw.videoId) ? raw.videoId.trim() : undefined,
+              thumbnail: isSafeYouTubeThumbnailUrl(raw.thumbnail) ? raw.thumbnail.trim() : undefined,
+              author: sanitizeString(raw.author, 160) || undefined,
+              fileName: sanitizeString(raw.fileName, 180) || undefined,
+              fileType: sanitizeString(raw.fileType, 30) || undefined,
+              transcriptAvailable:
+                typeof raw.transcriptAvailable === "boolean" ? raw.transcriptAvailable : undefined,
+              extractionNote: sanitizeString(raw.extractionNote, 500) || undefined,
+            };
           }
         } catch {
           sourceMeta = {};
@@ -1224,19 +1351,27 @@ Return strictly valid JSON with title, summary, importantPoints, definitions, ke
     }
   });
 
-  // Multer & validation error handler
-  app.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  // Multer, payload size, malformed JSON, CORS & fallback error handler
+  app.use((err: { type?: string; message?: string }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     if (err instanceof multer.MulterError || err?.message?.includes("Unsupported file type")) {
       return res.status(400).json({ error: err.message });
+    }
+    if (err?.type === "entity.too.large") {
+      return res.status(413).json({ error: "Request payload exceeds the allowed size limit." });
+    }
+    if (err?.type === "entity.parse.failed" || err instanceof SyntaxError) {
+      return res.status(400).json({ error: "Invalid JSON payload." });
     }
     if (err?.message?.includes("CORS policy")) {
       return res.status(403).json({ error: "Origin not allowed." });
     }
-    next(err);
+    console.error("Unhandled server error:", err);
+    return res.status(500).json({ error: "Internal server error." });
   });
 
-  // Vite middleware for development vs static dist for production
+  // Vite middleware for development vs static dist for production (backend lives in dist-server/)
   if (enableVite) {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",
@@ -1244,8 +1379,27 @@ Return strictly valid JSON with title, summary, importantPoints, definitions, ke
     app.use(vite.middlewares);
   } else if (process.env.NODE_ENV !== "test") {
     const distPath = path.join(process.cwd(), "dist");
-    app.use(express.static(distPath, { dotfiles: "deny" }));
+    app.use(
+      "/assets",
+      express.static(path.join(distPath, "assets"), {
+        dotfiles: "deny",
+        maxAge: "1y",
+        immutable: true,
+      })
+    );
+    app.use(
+      express.static(distPath, {
+        dotfiles: "deny",
+        maxAge: "1d",
+        setHeaders(res, filePath) {
+          if (filePath.endsWith(".html")) {
+            res.setHeader("Cache-Control", "no-cache");
+          }
+        },
+      })
+    );
     app.get("*", (_req, res) => {
+      res.setHeader("Cache-Control", "no-cache");
       res.sendFile(path.join(distPath, "index.html"));
     });
   }

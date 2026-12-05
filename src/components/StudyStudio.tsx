@@ -40,6 +40,9 @@ import {
 } from '../types';
 import VoiceAssistant from './VoiceAssistant';
 import { escapeHtml } from '../utils/safeHtml';
+import { printHtmlSafely } from '../utils/safePrint';
+import { fetchWithTimeout } from '../utils/fetchWithTimeout';
+import { extractYouTubeId } from '../ncertData';
 
 interface StudyStudioProps {
   selectedSubject: SubjectName;
@@ -88,6 +91,7 @@ Key Factors Affecting Rate of Photosynthesis:
 export default function StudyStudio({
   selectedSubject,
   classLevel,
+  onSyncFlashcardsCount,
   onQuizCompleted
 }: StudyStudioProps) {
   // Input state
@@ -179,14 +183,32 @@ export default function StudyStudio({
   const [chatInput, setChatInput] = useState('');
   const [isChatSending, setIsChatSending] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [liveStatus, setLiveStatus] = useState('');
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const activeTimersRef = useRef<number[]>([]);
+
+  const scheduleTimeout = (fn: () => void, ms: number) => {
+    const id = window.setTimeout(() => {
+      activeTimersRef.current = activeTimersRef.current.filter((t) => t !== id);
+      fn();
+    }, ms);
+    activeTimersRef.current.push(id);
+  };
+
+  useEffect(() => {
+    return () => {
+      activeTimersRef.current.forEach((id) => window.clearTimeout(id));
+      activeTimersRef.current = [];
+    };
+  }, []);
 
   const persistKits = (next: StudyMaterialPackage[]) => {
-    setStudyKits(next);
+    const bounded = next.slice(0, 12);
+    setStudyKits(bounded);
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next.slice(0, 12)));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(bounded));
     } catch (e) {
-      console.warn('Could not persist study kits to localStorage:', e);
+      if (import.meta.env.DEV) console.warn('Could not persist study kits to localStorage:', e);
     }
   };
 
@@ -195,7 +217,7 @@ export default function StudyStudio({
     try {
       localStorage.setItem('learnflow_study_chats', JSON.stringify(next));
     } catch (e) {
-      console.warn('Could not persist study chats:', e);
+      if (import.meta.env.DEV) console.warn('Could not persist study chats:', e);
     }
   };
 
@@ -234,20 +256,21 @@ export default function StudyStudio({
     setErrorMsg(null);
     setIsExtractingYt(true);
     try {
-      const res = await fetch('/api/study/extract-youtube', {
+      const res = await fetchWithTimeout('/api/study/extract-youtube', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: targetUrl })
-      });
+      }, 25000);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to read YouTube video');
       setYtPreview(data);
       if (!customTitle.trim() && data.title) {
         setCustomTitle(data.title);
       }
+      setLiveStatus(`Extracted YouTube video: ${data.title}`);
       return data;
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Could not extract YouTube video.');
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not extract YouTube video.');
       return null;
     } finally {
       setIsExtractingYt(false);
@@ -262,18 +285,19 @@ export default function StudyStudio({
       const formData = new FormData();
       formData.append('file', file);
 
-      const res = await fetch('/api/study/extract-document', {
+      const res = await fetchWithTimeout('/api/study/extract-document', {
         method: 'POST',
         body: formData
-      });
+      }, 30000);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to extract document text');
       setDocPreview(data);
       if (!customTitle.trim()) {
         setCustomTitle(file.name.replace(/\.[^/.]+$/, ''));
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to process uploaded document.');
+      setLiveStatus(`Extracted ${data.wordCount || 0} words from ${file.name}`);
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to process uploaded document.');
     } finally {
       setIsExtractingDoc(false);
     }
@@ -284,25 +308,28 @@ export default function StudyStudio({
     setErrorMsg(null);
     setIsGenerating(true);
     setGenStep(0);
+    setLiveStatus('Generating structured notes, flashcards, and quiz...');
 
-    const stepInterval = setInterval(() => {
+    const stepInterval = window.setInterval(() => {
       setGenStep((prev) => (prev < 3 ? prev + 1 : prev));
     }, 1100);
 
     try {
       let text = '';
       let title = customTitle.trim();
-      let sourceMeta: any = {};
+      let sourceMeta: Record<string, string | number | boolean | undefined> = {};
       let pdfBase64: string | undefined;
 
       if (sourceMode === 'youtube') {
         let yt = ytPreview;
-        if (!yt || yt.url !== youtubeUrl.trim()) {
+        const requestedId = extractYouTubeId(youtubeUrl.trim());
+        const isSameVideo = Boolean(yt && (yt.url === youtubeUrl.trim() || (requestedId && yt.videoId === requestedId)));
+        if (!isSameVideo) {
           yt = await handleFetchYouTube();
         }
         if (!yt) {
           setIsGenerating(false);
-          clearInterval(stepInterval);
+          window.clearInterval(stepInterval);
           return;
         }
         text = yt.text;
@@ -346,7 +373,7 @@ export default function StudyStudio({
         };
       }
 
-      const res = await fetch('/api/study/generate', {
+      const res = await fetchWithTimeout('/api/study/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -357,7 +384,7 @@ export default function StudyStudio({
           sourceMeta,
           pdfBase64
         })
-      });
+      }, 60000);
 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to generate study kit.');
@@ -367,8 +394,8 @@ export default function StudyStudio({
       persistKits(updatedKits);
       setActiveKitId(kit.id);
       setOutputTab('notes');
+      setLiveStatus(`Study kit "${kit.title}" is ready.`);
 
-      // Seed welcome chat message for this kit
       const welcomeMsg: StudyChatMessage = {
         id: `chat_init_${Date.now()}`,
         sender: 'ai',
@@ -379,10 +406,10 @@ export default function StudyStudio({
         ...chatsByKit,
         [kit.id]: [welcomeMsg]
       });
-    } catch (err: any) {
-      setErrorMsg(err.message || 'An error occurred while generating study material.');
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'An error occurred while generating study material.');
     } finally {
-      clearInterval(stepInterval);
+      window.clearInterval(stepInterval);
       setIsGenerating(false);
     }
   };
@@ -407,20 +434,22 @@ export default function StudyStudio({
     if (!activeKit || activeKit.flashcards.length === 0) return;
     try {
       const existingRaw = localStorage.getItem('learnflow_flashcards');
-      const existing = existingRaw ? JSON.parse(existingRaw) : [];
+      const existing: Array<{ id?: string }> = existingRaw ? JSON.parse(existingRaw) : [];
       const mapped = activeKit.flashcards.map((fc) => ({
         ...fc,
         subject: selectedSubject,
         classLevel,
         chapterTitle: activeKit.title
       }));
-      const existingIds = new Set(existing.map((c: any) => c.id));
+      const existingIds = new Set(existing.map((c) => c.id));
       const fresh = mapped.filter((c) => !existingIds.has(c.id));
       localStorage.setItem('learnflow_flashcards', JSON.stringify([...fresh, ...existing]));
+      onSyncFlashcardsCount?.(fresh.length);
       setSavedDeckNotice(true);
-      setTimeout(() => setSavedDeckNotice(false), 3500);
+      setLiveStatus(`Saved ${fresh.length} flashcards to Revision Cards.`);
+      scheduleTimeout(() => setSavedDeckNotice(false), 3500);
     } catch (e) {
-      console.error('Failed to save flashcards to main deck:', e);
+      if (import.meta.env.DEV) console.error('Failed to save flashcards to main deck:', e);
     }
   };
 
@@ -492,7 +521,7 @@ export default function StudyStudio({
     setIsChatSending(true);
 
     try {
-      const res = await fetch('/api/study/chat', {
+      const res = await fetchWithTimeout('/api/study/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -505,7 +534,7 @@ export default function StudyStudio({
           })),
           question
         })
-      });
+      }, 45000);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Chat request failed');
 
@@ -516,11 +545,11 @@ export default function StudyStudio({
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       };
       persistChats({ ...chatsByKit, [activeKit.id]: [...nextWithUser, aiMsg] });
-    } catch (err: any) {
+    } catch (err: unknown) {
       const errMsg: StudyChatMessage = {
         id: `e_${Date.now()}`,
         sender: 'ai',
-        content: `⚠️ Could not answer right now: ${err.message}`,
+        content: `⚠️ Could not answer right now: ${err instanceof Error ? err.message : 'Network error'}`,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       };
       persistChats({ ...chatsByKit, [activeKit.id]: [...nextWithUser, errMsg] });
@@ -529,16 +558,14 @@ export default function StudyStudio({
     }
   };
 
-  // Print / Export PDF Notes
+  // Print / Export PDF Notes safely without document.write or inline scripts
   const handlePrintNotesPDF = () => {
     if (!activeKit) return;
-    const win = window.open('', '_blank', 'noopener,noreferrer');
-    if (!win) return;
-    win.opener = null;
 
     const html = `<!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
+  <meta charset="UTF-8" />
   <title>${escapeHtml(activeKit.title)} - LearnFlow Study Notes</title>
   <style>
     body { font-family: 'Segoe UI', Roboto, Arial, sans-serif; color: #0f172a; max-width: 820px; margin: 0 auto; padding: 36px; line-height: 1.6; }
@@ -549,6 +576,7 @@ export default function StudyStudio({
     .meta { font-size: 12px; color: #64748b; margin-bottom: 24px; }
     .box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 18px; margin-bottom: 18px; }
     .box h2 { font-size: 15px; color: #001736; margin: 0 0 10px 0; text-transform: uppercase; letter-spacing: 0.4px; }
+    .preline { white-space: pre-line; }
     .analogy { background: #eef2ff; border-left: 3px solid #4f46e5; padding: 10px 12px; margin-top: 10px; font-size: 13px; border-radius: 4px; }
     ul { margin: 8px 0 0 0; padding-left: 20px; }
     li { margin-bottom: 6px; }
@@ -564,34 +592,42 @@ export default function StudyStudio({
   </div>
   <h1>${escapeHtml(activeKit.title)}</h1>
   <div class="meta">Source: ${escapeHtml(activeKit.sourceMeta.label)} • Generated ${escapeHtml(activeKit.createdAt)}</div>
-  <div class="box">
+  <section class="box">
     <h2>Overview</h2>
-    <p>${escapeHtml(activeKit.notes.overview).replace(/\n/g, '<br/>')}</p>
-  </div>
+    <p class="preline">${escapeHtml(activeKit.notes.overview)}</p>
+  </section>
   ${activeKit.notes.keyTakeaways.length > 0 ? `
-  <div class="box">
+  <section class="box">
     <h2>Key Takeaways</h2>
     <ul>${activeKit.notes.keyTakeaways.map((t) => `<li>${escapeHtml(t)}</li>`).join('')}</ul>
-  </div>` : ''}
+  </section>` : ''}
   ${activeKit.notes.sections.map((sec) => `
-  <div class="box">
+  <section class="box">
     <h2>${escapeHtml(sec.heading)}</h2>
     <p>${escapeHtml(sec.explanation)}</p>
     ${sec.bulletPoints?.length ? `<ul>${sec.bulletPoints.map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>` : ''}
     ${sec.analogyOrExample ? `<div class="analogy"><strong>Example / Analogy:</strong> ${escapeHtml(sec.analogyOrExample)}</div>` : ''}
-  </div>`).join('')}
+  </section>`).join('')}
+  ${activeKit.notes.formulasOrRules.length > 0 ? `
+  <section class="box">
+    <h2>Formulas, Equations &amp; Core Rules</h2>
+    <ul>${activeKit.notes.formulasOrRules.map((f) => `<li><strong>${escapeHtml(f.name)}:</strong> <code>${escapeHtml(f.expression)}</code> — ${escapeHtml(f.usage)}</li>`).join('')}</ul>
+  </section>` : ''}
   ${activeKit.notes.glossary.length > 0 ? `
-  <div class="box">
-    <h2>Key Terms & Glossary</h2>
+  <section class="box">
+    <h2>Key Terms &amp; Glossary</h2>
     <div class="glossary-grid">
       ${activeKit.notes.glossary.map((g) => `<div class="glossary-item"><strong>${escapeHtml(g.term)}:</strong> ${escapeHtml(g.definition)}</div>`).join('')}
     </div>
-  </div>` : ''}
-  <script>window.onload = function() { window.print(); };</script>
+  </section>` : ''}
+  ${activeKit.notes.quickRevisionCheatSheet ? `
+  <section class="box">
+    <h2>2-Minute Quick Revision Cheat Sheet</h2>
+    <p class="preline">${escapeHtml(activeKit.notes.quickRevisionCheatSheet)}</p>
+  </section>` : ''}
 </body>
 </html>`;
-    win.document.write(html);
-    win.document.close();
+    printHtmlSafely(html);
   };
 
   const handleCopyNotesMarkdown = () => {
@@ -612,21 +648,36 @@ export default function StudyStudio({
         s.analogyOrExample ? `> Example: ${s.analogyOrExample}` : '',
         ''
       ]),
+      ...(activeKit.notes.formulasOrRules.length > 0
+        ? [
+            '## Formulas & Core Rules',
+            ...activeKit.notes.formulasOrRules.map((f) => `- **${f.name}**: \`${f.expression}\` — ${f.usage}`),
+            ''
+          ]
+        : []),
       ...(activeKit.notes.glossary.length > 0
-        ? ['## Glossary', ...activeKit.notes.glossary.map((g) => `- **${g.term}**: ${g.definition}`)]
+        ? ['## Glossary', ...activeKit.notes.glossary.map((g) => `- **${g.term}**: ${g.definition}`), '']
+        : []),
+      ...(activeKit.notes.quickRevisionCheatSheet
+        ? ['## Quick Revision Cheat Sheet', activeKit.notes.quickRevisionCheatSheet]
         : [])
     ].join('\n');
     navigator.clipboard.writeText(md);
     setCopiedId('notes');
-    setTimeout(() => setCopiedId(null), 2000);
+    setLiveStatus('Copied structured notes as Markdown.');
+    scheduleTimeout(() => setCopiedId(null), 2000);
   };
 
   const handleDeleteKit = (id: string) => {
     const remaining = studyKits.filter((k) => k.id !== id);
     persistKits(remaining);
+    const nextChats = { ...chatsByKit };
+    delete nextChats[id];
+    persistChats(nextChats);
     if (activeKitId === id) {
       setActiveKitId(remaining[0]?.id || null);
     }
+    setLiveStatus('Deleted study kit.');
   };
 
   const activeChatMessages = activeKit ? chatsByKit[activeKit.id] || [] : [];
@@ -637,28 +688,85 @@ export default function StudyStudio({
     'Finalizing grounded AI study assistant...'
   ];
 
-  // Simple inline bold/list renderer for chat replies
-  const renderFormattedText = (text: string) => {
-    return text.split('\n').map((line, i) => {
-      const parts = line.split(/(\*\*[^*]+\*\*)/g);
-      return (
-        <p key={i} className={`${line.trim() === '' ? 'h-2' : 'mb-1.5 last:mb-0'} leading-relaxed`}>
-          {parts.map((part, idx) =>
-            part.startsWith('**') && part.endsWith('**') ? (
-              <strong key={idx} className="font-bold text-primary">
-                {part.slice(2, -2)}
-              </strong>
-            ) : (
-              <span key={idx}>{part}</span>
-            )
-          )}
-        </p>
-      );
+  // Clean inline markdown renderer (headings, bullets, bold, inline code)
+  const renderInlineTokens = (line: string) => {
+    const parts = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+    return parts.map((part, idx) => {
+      if (part.startsWith('**') && part.endsWith('**')) {
+        return (
+          <strong key={idx} className="font-bold text-primary">
+            {part.slice(2, -2)}
+          </strong>
+        );
+      }
+      if (part.startsWith('`') && part.endsWith('`')) {
+        return (
+          <code key={idx} className="px-1.5 py-0.5 rounded bg-surface-container font-mono text-[11px] text-indigo-800">
+            {part.slice(1, -1)}
+          </code>
+        );
+      }
+      return <span key={idx}>{part}</span>;
     });
+  };
+
+  const renderFormattedText = (text: string) => {
+    const lines = text.split('\n');
+    const nodes: React.ReactNode[] = [];
+    let listBuffer: string[] = [];
+
+    const flushList = (keyBase: number) => {
+      if (listBuffer.length === 0) return;
+      nodes.push(
+        <ul key={`ul_${keyBase}`} className="list-disc pl-5 space-y-1 my-1.5">
+          {listBuffer.map((item, idx) => (
+            <li key={idx} className="leading-relaxed">
+              {renderInlineTokens(item)}
+            </li>
+          ))}
+        </ul>
+      );
+      listBuffer = [];
+    };
+
+    lines.forEach((line, i) => {
+      const trimmed = line.trim();
+      if (/^[-*•]\s+/.test(trimmed)) {
+        listBuffer.push(trimmed.replace(/^[-*•]\s+/, ''));
+        return;
+      }
+      flushList(i);
+      if (trimmed === '') {
+        nodes.push(<div key={i} className="h-2" aria-hidden="true" />);
+      } else if (trimmed.startsWith('### ')) {
+        nodes.push(
+          <h5 key={i} className="text-xs font-extrabold text-primary mt-2 mb-1">
+            {renderInlineTokens(trimmed.slice(4))}
+          </h5>
+        );
+      } else if (trimmed.startsWith('## ')) {
+        nodes.push(
+          <h4 key={i} className="text-sm font-extrabold text-primary mt-2 mb-1">
+            {renderInlineTokens(trimmed.slice(3))}
+          </h4>
+        );
+      } else {
+        nodes.push(
+          <p key={i} className="mb-1.5 last:mb-0 leading-relaxed">
+            {renderInlineTokens(line)}
+          </p>
+        );
+      }
+    });
+    flushList(lines.length);
+    return nodes;
   };
 
   return (
     <div className="space-y-6 animate-fade-in">
+      <div role="status" aria-live="polite" className="sr-only">
+        {liveStatus}
+      </div>
       {/* HERO HEADER */}
       <div className="bg-gradient-to-r from-[#001736] via-[#0c2d59] to-[#005761] rounded-2xl p-6 md:p-7 text-white shadow-lg relative overflow-hidden">
         <div className="absolute -right-12 -top-12 w-56 h-56 bg-[#fe6a34]/20 rounded-full blur-3xl pointer-events-none" />
@@ -748,7 +856,7 @@ export default function StudyStudio({
             <label htmlFor="studio_select_difficulty" className="text-[11px] font-bold text-charcoal/70 uppercase font-mono">Depth:</label>
             <select
               value={difficulty}
-              onChange={(e) => setDifficulty(e.target.value as any)}
+              onChange={(e) => setDifficulty(e.target.value as 'easy' | 'intermediate' | 'advanced')}
               className="text-xs font-bold border border-card-border rounded-lg px-3 py-2 bg-surface-container-low text-primary focus:outline-hidden focus:border-primary"
               id="studio_select_difficulty"
             >
@@ -761,7 +869,7 @@ export default function StudyStudio({
 
         {/* MODE 1: YOUTUBE LINK */}
         {sourceMode === 'youtube' && (
-          <div className="space-y-4">
+          <div role="tabpanel" aria-labelledby="studio_tab_youtube" className="space-y-4">
             <div className="flex flex-col sm:flex-row gap-2.5">
               <div className="relative flex-1">
                 <Youtube className="w-4 h-4 text-rose-500 absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
@@ -808,7 +916,9 @@ export default function StudyStudio({
               <div className="p-4 rounded-xl bg-surface-container-low border border-card-border flex flex-col sm:flex-row gap-4 items-start">
                 <img
                   src={ytPreview.thumbnail}
-                  alt={ytPreview.title}
+                  alt={`Thumbnail for ${ytPreview.title}`}
+                  loading="lazy"
+                  decoding="async"
                   className="w-full sm:w-44 h-28 object-cover rounded-lg border border-card-border shrink-0"
                 />
                 <div className="flex-1 min-w-0 space-y-1.5">
@@ -828,7 +938,7 @@ export default function StudyStudio({
                       {ytPreview.wordCount} words
                     </span>
                   </div>
-                  <h4 className="text-sm font-bold text-primary truncate">{ytPreview.title}</h4>
+                  <h3 className="text-sm font-bold text-primary truncate">{ytPreview.title}</h3>
                   <p className="text-xs text-charcoal/60">Channel: {ytPreview.author}</p>
                   {ytPreview.extractionNote && (
                     <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
@@ -837,6 +947,7 @@ export default function StudyStudio({
                   )}
                   <button
                     type="button"
+                    aria-expanded={showExtractedPreview}
                     onClick={() => setShowExtractedPreview((v) => !v)}
                     className="text-[11px] font-bold text-indigo-600 hover:underline cursor-pointer"
                   >
@@ -855,11 +966,11 @@ export default function StudyStudio({
 
         {/* MODE 2: UPLOAD DOCUMENT (PDF, PPT, PPTX, DOCX) */}
         {sourceMode === 'document' && (
-          <div className="space-y-4">
+          <div role="tabpanel" aria-labelledby="studio_tab_document" className="space-y-4">
             <div
               role="button"
               tabIndex={0}
-              aria-label="Upload educational document (PDF, PPT, PPTX, DOCX, TXT, MD)"
+              aria-label="Upload educational document (PDF, PPT, PPTX, DOCX, TXT, MD, CSV)"
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
@@ -884,8 +995,9 @@ export default function StudyStudio({
               <input
                 ref={fileInputRef}
                 type="file"
-                aria-label="Select educational document file"
-                accept=".pdf,.ppt,.pptx,.docx,.txt,.md"
+                tabIndex={-1}
+                aria-hidden="true"
+                accept=".pdf,.ppt,.pptx,.docx,.txt,.md,.csv"
                 className="sr-only"
                 onChange={(e) => {
                   if (e.target.files?.[0]) handleDocumentUpload(e.target.files[0]);
@@ -893,20 +1005,20 @@ export default function StudyStudio({
                 id="studio_input_file"
               />
               {isExtractingDoc ? (
-                <div className="flex flex-col items-center gap-2">
-                  <Loader2 className="w-8 h-8 text-[#fe6a34] animate-spin" />
+                <div role="status" aria-live="polite" className="flex flex-col items-center gap-2">
+                  <Loader2 className="w-8 h-8 text-[#fe6a34] animate-spin" aria-hidden="true" />
                   <p className="text-xs font-bold text-primary">Parsing document content...</p>
                 </div>
               ) : (
                 <div className="flex flex-col items-center gap-2">
                   <div className="w-12 h-12 rounded-2xl bg-primary/10 text-primary flex items-center justify-center">
-                    <Upload className="w-6 h-6" />
+                    <Upload className="w-6 h-6" aria-hidden="true" />
                   </div>
                   <p className="text-sm font-bold text-primary">
                     Drop your educational document here, or click to browse
                   </p>
                   <p className="text-xs text-charcoal/55">
-                    Supports <strong>PDF</strong>, <strong>PPT / PPTX</strong> (slides + speaker notes), <strong>DOCX</strong>, and <strong>TXT / MD</strong> (up to 25 MB)
+                    Supports <strong>PDF</strong>, <strong>PPT / PPTX</strong> (slides + speaker notes), <strong>DOCX</strong>, and <strong>TXT / MD / CSV</strong> (up to 25 MB)
                   </p>
                 </div>
               )}
@@ -932,6 +1044,7 @@ export default function StudyStudio({
                     <span>{docPreview.wordCount.toLocaleString()} words extracted</span>
                     <button
                       type="button"
+                      aria-expanded={showExtractedPreview}
                       onClick={() => setShowExtractedPreview((v) => !v)}
                       className="text-indigo-600 font-bold hover:underline cursor-pointer"
                     >
@@ -956,7 +1069,7 @@ export default function StudyStudio({
 
         {/* MODE 3: PASTE STUDY CONTENT */}
         {sourceMode === 'text' && (
-          <div className="space-y-3">
+          <div role="tabpanel" aria-labelledby="studio_tab_text" className="space-y-3">
             <div className="flex items-center justify-between">
               <label htmlFor="studio_input_textarea" className="text-xs font-bold text-primary">
                 Paste lecture notes, textbook excerpts, or study material:
@@ -1001,6 +1114,7 @@ export default function StudyStudio({
 
           <button
             type="button"
+            aria-busy={isGenerating}
             onClick={handleGenerateStudyKit}
             disabled={isGenerating}
             className="px-6 py-3 rounded-xl bg-gradient-to-r from-[#fe6a34] to-[#e05623] hover:from-[#e05623] hover:to-[#c94718] text-white font-extrabold text-xs md:text-sm shadow-md shadow-[#fe6a34]/25 flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer transition-all"
@@ -1047,6 +1161,7 @@ export default function StudyStudio({
               >
                 <button
                   type="button"
+                  aria-pressed={isSelected}
                   onClick={() => setActiveKitId(kit.id)}
                   className="flex items-center gap-1.5 cursor-pointer max-w-[210px] truncate"
                 >
@@ -1164,7 +1279,7 @@ export default function StudyStudio({
           <div className="p-5 md:p-7">
             {/* TAB 1: STRUCTURED NOTES */}
             {outputTab === 'notes' && (
-              <div className="space-y-6 animate-fade-in">
+              <div role="tabpanel" aria-label="Structured Notes" className="space-y-6 animate-fade-in">
                 {/* Action Toolbar */}
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2">
@@ -1175,17 +1290,19 @@ export default function StudyStudio({
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <button
+                      type="button"
                       onClick={handleCopyNotesMarkdown}
                       className="px-3.5 py-2 rounded-xl border border-card-border bg-surface-container-low hover:bg-surface-container text-xs font-bold text-primary flex items-center gap-1.5 cursor-pointer"
                     >
-                      {copiedId === 'notes' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedId === 'notes' ? <Check className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
                       <span>{copiedId === 'notes' ? 'Copied!' : 'Copy Markdown'}</span>
                     </button>
                     <button
+                      type="button"
                       onClick={handlePrintNotesPDF}
                       className="px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm cursor-pointer"
                     >
-                      <Printer className="w-3.5 h-3.5" />
+                      <Printer className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>Export PDF Notes</span>
                     </button>
                   </div>
@@ -1288,7 +1405,7 @@ export default function StudyStudio({
                   {activeKit.notes.formulasOrRules.length > 0 && (
                     <div className="p-5 rounded-2xl border border-card-border bg-white space-y-3">
                       <h4 className="text-xs font-extrabold uppercase tracking-wider text-primary">
-                        Formulas, Equations & Core Rules
+                        Formulas, Equations &amp; Core Rules
                       </h4>
                       <div className="space-y-2.5">
                         {activeKit.notes.formulasOrRules.map((f, i) => (
@@ -1304,34 +1421,50 @@ export default function StudyStudio({
                     </div>
                   )}
                 </div>
+
+                {/* 2-Minute Quick Revision Cheat Sheet */}
+                {activeKit.notes.quickRevisionCheatSheet && (
+                  <div className="p-5 rounded-2xl border border-amber-200/90 bg-amber-50/50 space-y-2.5">
+                    <h4 className="text-xs font-extrabold uppercase tracking-wider text-amber-900 flex items-center gap-1.5">
+                      <Sparkles className="w-4 h-4 text-amber-600" aria-hidden="true" />
+                      2-Minute Quick Revision Cheat Sheet
+                    </h4>
+                    <div className="text-xs text-charcoal/85 space-y-1">
+                      {renderFormattedText(activeKit.notes.quickRevisionCheatSheet)}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
             {/* TAB 2: AI FLASHCARDS */}
             {outputTab === 'flashcards' && (
-              <div className="space-y-6 animate-fade-in">
+              <div role="tabpanel" aria-label="AI Flashcards" className="space-y-6 animate-fade-in">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h4 className="text-sm font-extrabold text-primary">
                       Active-Recall Revision Deck ({activeKit.flashcards.filter((c) => c.mastered).length}/{activeKit.flashcards.length} Mastered)
                     </h4>
                     <p className="text-xs text-charcoal/60">
-                      Click any card to flip between question and answer.
+                      Click or press Enter/Space on any card to flip between question and answer.
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <button
+                      type="button"
+                      aria-pressed={flashcardGridView}
                       onClick={() => setFlashcardGridView((v) => !v)}
                       className="px-3.5 py-2 rounded-xl border border-card-border bg-surface-container-low text-xs font-bold text-primary flex items-center gap-1.5 cursor-pointer"
                     >
-                      <LayoutGrid className="w-3.5 h-3.5" />
+                      <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>{flashcardGridView ? 'Single Card View' : 'View All Cards'}</span>
                     </button>
                     <button
+                      type="button"
                       onClick={handleSaveToMainFlashcards}
                       className="px-4 py-2 rounded-xl bg-primary hover:bg-primary-light text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                     >
-                      <BookmarkPlus className="w-3.5 h-3.5" />
+                      <BookmarkPlus className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>{savedDeckNotice ? 'Saved to Revision Cards!' : 'Save to Revision Cards'}</span>
                     </button>
                   </div>
@@ -1348,6 +1481,8 @@ export default function StudyStudio({
                             #{idx + 1} • {fc.concept}
                           </span>
                           <button
+                            type="button"
+                            aria-pressed={!!fc.mastered}
                             onClick={() => handleToggleCardMastered(fc.id)}
                             className={`text-[10px] font-bold px-2 py-0.5 rounded-full cursor-pointer ${
                               fc.mastered ? 'bg-emerald-100 text-emerald-700' : 'bg-white border border-card-border text-charcoal/60'
@@ -1371,6 +1506,16 @@ export default function StudyStudio({
                     const card = activeKit.flashcards[cardIndex] || activeKit.flashcards[0];
                     return (
                       <div className="max-w-3xl mx-auto space-y-4">
+                        {/* Sibling toolbar keeps VoiceAssistant outside the role="button" flip card */}
+                        <div className="flex items-center justify-between gap-2 px-1">
+                          <span className="text-xs font-bold text-charcoal/70">
+                            Card {cardIndex + 1} of {activeKit.flashcards.length} • {card.concept}
+                          </span>
+                          <VoiceAssistant
+                            textToSpeak={isCardFlipped ? card.backAnswer : card.frontQuestion}
+                          />
+                        </div>
+
                         <div
                           role="button"
                           tabIndex={0}
@@ -1391,16 +1536,11 @@ export default function StudyStudio({
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="px-3 py-1 rounded-full bg-white/10 text-[11px] font-bold">
-                              Card {cardIndex + 1} of {activeKit.flashcards.length} • {card.concept}
+                              {card.concept}
                             </span>
-                            <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-                              <VoiceAssistant
-                                textToSpeak={isCardFlipped ? card.backAnswer : card.frontQuestion}
-                              />
-                              <span className="px-2.5 py-1 rounded-full bg-white/10 text-[10px] font-mono">
-                                {isCardFlipped ? 'ANSWER' : 'QUESTION'}
-                              </span>
-                            </div>
+                            <span className="px-2.5 py-1 rounded-full bg-white/10 text-[10px] font-mono">
+                              {isCardFlipped ? 'ANSWER' : 'QUESTION'}
+                            </span>
                           </div>
 
                           <div className="my-auto py-6 text-center space-y-3">
@@ -1433,23 +1573,26 @@ export default function StudyStudio({
                           <div className="flex items-center justify-between text-[11px] text-white/65 border-t border-white/10 pt-3">
                             <span>{card.mastered ? '✓ Mastered' : '• Review Pending'}</span>
                             <span className="flex items-center gap-1">
-                              <RotateCw className="w-3 h-3" /> Flip card
+                              <RotateCw className="w-3 h-3" aria-hidden="true" /> Flip card
                             </span>
                           </div>
                         </div>
 
                         <div className="flex items-center justify-between gap-3">
                           <button
+                            type="button"
                             onClick={() => {
                               setIsCardFlipped(false);
                               setCardIndex((i) => (i - 1 + activeKit.flashcards.length) % activeKit.flashcards.length);
                             }}
                             className="px-4 py-2.5 rounded-xl border border-card-border bg-surface-container-low text-xs font-bold text-primary flex items-center gap-1 cursor-pointer"
                           >
-                            <ChevronLeft className="w-4 h-4" /> Previous
+                            <ChevronLeft className="w-4 h-4" aria-hidden="true" /> Previous
                           </button>
 
                           <button
+                            type="button"
+                            aria-pressed={!!card.mastered}
                             onClick={() => handleToggleCardMastered(card.id)}
                             className={`px-5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
                               card.mastered
@@ -1457,18 +1600,19 @@ export default function StudyStudio({
                                 : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                             }`}
                           >
-                            <CheckCircle2 className="w-4 h-4" />
+                            <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
                             <span>{card.mastered ? 'Mastered!' : 'Mark Got It'}</span>
                           </button>
 
                           <button
+                            type="button"
                             onClick={() => {
                               setIsCardFlipped(false);
                               setCardIndex((i) => (i + 1) % activeKit.flashcards.length);
                             }}
                             className="px-4 py-2.5 rounded-xl border border-card-border bg-surface-container-low text-xs font-bold text-primary flex items-center gap-1 cursor-pointer"
                           >
-                            Next <ChevronRight className="w-4 h-4" />
+                            Next <ChevronRight className="w-4 h-4" aria-hidden="true" />
                           </button>
                         </div>
                       </div>
@@ -1480,7 +1624,7 @@ export default function StudyStudio({
 
             {/* TAB 3: MCQ QUIZ WITH ANSWERS & EXPLANATIONS */}
             {outputTab === 'quiz' && (
-              <div className="space-y-6 animate-fade-in">
+              <div role="tabpanel" aria-label="MCQ Knowledge Check" className="space-y-6 animate-fade-in">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
                     <h4 className="text-sm font-extrabold text-primary">
@@ -1488,16 +1632,18 @@ export default function StudyStudio({
                     </h4>
                     {!showAllQuizAnswers && !quizDone && (
                       <span className="text-xs font-mono text-charcoal/60 flex items-center gap-1">
-                        <Clock className="w-3.5 h-3.5 text-[#fe6a34]" />
+                        <Clock className="w-3.5 h-3.5 text-[#fe6a34]" aria-hidden="true" />
                         {Math.floor(quizTimer / 60)}m {quizTimer % 60}s
                       </span>
                     )}
                   </div>
                   <button
+                    type="button"
+                    aria-pressed={showAllQuizAnswers}
                     onClick={() => setShowAllQuizAnswers((v) => !v)}
                     className="px-3.5 py-2 rounded-xl border border-card-border bg-surface-container-low text-xs font-bold text-primary flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Eye className="w-3.5 h-3.5" />
+                    <Eye className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>{showAllQuizAnswers ? 'Interactive Quiz Mode' : 'Show All Answers & Explanations'}</span>
                   </button>
                 </div>
@@ -1540,9 +1686,9 @@ export default function StudyStudio({
                     ))}
                   </div>
                 ) : quizDone ? (
-                  <div className="max-w-lg mx-auto text-center p-8 rounded-2xl bg-surface-container-low border border-card-border space-y-5">
+                  <div role="status" aria-live="polite" className="max-w-lg mx-auto text-center p-8 rounded-2xl bg-surface-container-low border border-card-border space-y-5">
                     <div className="w-14 h-14 rounded-2xl bg-indigo-100 text-indigo-600 flex items-center justify-center mx-auto">
-                      <Award className="w-8 h-8" />
+                      <Award className="w-8 h-8" aria-hidden="true" />
                     </div>
                     <h4 className="text-xl font-extrabold text-primary">Quiz Complete!</h4>
                     <div className="grid grid-cols-3 gap-3">
@@ -1565,12 +1711,14 @@ export default function StudyStudio({
                     </div>
                     <div className="flex flex-wrap justify-center gap-3">
                       <button
+                        type="button"
                         onClick={handleRetryQuiz}
                         className="px-5 py-2.5 rounded-xl border border-card-border bg-white text-xs font-bold text-primary flex items-center gap-1.5 cursor-pointer"
                       >
-                        <RotateCcw className="w-3.5 h-3.5" /> Retry Quiz
+                        <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" /> Retry Quiz
                       </button>
                       <button
+                        type="button"
                         onClick={() => {
                           setOutputTab('chat');
                           handleSendStudyChat(
@@ -1579,7 +1727,7 @@ export default function StudyStudio({
                         }}
                         className="px-5 py-2.5 rounded-xl bg-[#fe6a34] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                       >
-                        <MessageSquare className="w-3.5 h-3.5" /> Review with AI Chat
+                        <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" /> Review with AI Chat
                       </button>
                     </div>
                   </div>
@@ -1594,7 +1742,14 @@ export default function StudyStudio({
                             <span>Question {quizIndex + 1} of {activeKit.quiz.length}</span>
                             <span>Score: {quizScore} / {activeKit.quiz.length}</span>
                           </div>
-                          <div className="w-full h-2 bg-surface-container rounded-full overflow-hidden">
+                          <div
+                            role="progressbar"
+                            aria-label="Quiz progress"
+                            aria-valuenow={quizIndex + 1}
+                            aria-valuemin={0}
+                            aria-valuemax={activeKit.quiz.length}
+                            className="w-full h-2 bg-surface-container rounded-full overflow-hidden"
+                          >
                             <div
                               className="h-full bg-[#fe6a34] transition-all"
                               style={{ width: `${((quizIndex + 1) / activeKit.quiz.length) * 100}%` }}
@@ -1620,6 +1775,8 @@ export default function StudyStudio({
                             return (
                               <button
                                 key={idx}
+                                type="button"
+                                aria-pressed={isSelected}
                                 disabled={answerSubmitted}
                                 onClick={() => setSelectedOpt(idx)}
                                 className={`w-full text-left p-3.5 rounded-xl border text-xs sm:text-sm flex items-center justify-between gap-3 transition-all cursor-pointer ${style}`}
@@ -1630,25 +1787,39 @@ export default function StudyStudio({
                                   </span>
                                   <span>{opt}</span>
                                 </div>
-                                {answerSubmitted && isCorrect && <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />}
-                                {answerSubmitted && isSelected && !isCorrect && <XCircle className="w-4 h-4 text-rose-600 shrink-0" />}
+                                {answerSubmitted && isCorrect && (
+                                  <>
+                                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
+                                    <span className="sr-only">Correct answer</span>
+                                  </>
+                                )}
+                                {answerSubmitted && isSelected && !isCorrect && (
+                                  <>
+                                    <XCircle className="w-4 h-4 text-rose-600 shrink-0" aria-hidden="true" />
+                                    <span className="sr-only">Incorrect answer</span>
+                                  </>
+                                )}
                               </button>
                             );
                           })}
                         </div>
 
-                        {answerSubmitted && (
-                          <div aria-live="polite" className="p-4 rounded-xl bg-indigo-50/70 border border-indigo-200 text-xs text-charcoal/85 space-y-1">
-                            <div className="font-bold text-indigo-800 uppercase tracking-wider text-[11px]">
-                              Answer Explanation
+                        <div aria-live="polite">
+                          {answerSubmitted && (
+                            <div className="p-4 rounded-xl bg-indigo-50/70 border border-indigo-200 text-xs text-charcoal/85 space-y-1">
+                              <div className="font-bold text-indigo-800 uppercase tracking-wider text-[11px]">
+                                {selectedOpt === currentQ.correctAnswer ? 'Correct! ' : 'Incorrect. '}
+                                Answer Explanation
+                              </div>
+                              <p className="leading-relaxed">{currentQ.explanation}</p>
                             </div>
-                            <p className="leading-relaxed">{currentQ.explanation}</p>
-                          </div>
-                        )}
+                          )}
+                        </div>
 
                         <div className="flex justify-end pt-2">
                           {!answerSubmitted ? (
                             <button
+                              type="button"
                               onClick={handleSubmitQuizOption}
                               disabled={selectedOpt === null}
                               className="px-6 py-2.5 rounded-xl bg-[#001736] hover:bg-primary-light disabled:opacity-40 text-white text-xs font-bold cursor-pointer"
@@ -1657,11 +1828,12 @@ export default function StudyStudio({
                             </button>
                           ) : (
                             <button
+                              type="button"
                               onClick={handleNextQuizQuestion}
                               className="px-6 py-2.5 rounded-xl bg-[#fe6a34] hover:bg-[#e05623] text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
                             >
                               <span>{quizIndex + 1 < activeKit.quiz.length ? 'Next Question' : 'Finish Quiz'}</span>
-                              <ChevronRight className="w-4 h-4" />
+                              <ChevronRight className="w-4 h-4" aria-hidden="true" />
                             </button>
                           )}
                         </div>
@@ -1674,15 +1846,16 @@ export default function StudyStudio({
 
             {/* TAB 4: MATERIAL-GROUNDED AI STUDY CHAT */}
             {outputTab === 'chat' && (
-              <div className="space-y-4 animate-fade-in">
+              <div role="tabpanel" aria-label="Material-Grounded AI Study Chat" className="space-y-4 animate-fade-in">
                 <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 text-xs">
                   <div className="flex items-center gap-2 text-indigo-900 font-semibold">
-                    <Compass className="w-4 h-4 text-indigo-600 shrink-0" />
+                    <Compass className="w-4 h-4 text-indigo-600 shrink-0" aria-hidden="true" />
                     <span>
                       Grounded strictly in: <strong>{activeKit.title}</strong> ({activeKit.sourceMeta.wordCount?.toLocaleString() || 0} words)
                     </span>
                   </div>
                   <button
+                    type="button"
                     onClick={() => persistChats({ ...chatsByKit, [activeKit.id]: [] })}
                     className="text-[11px] font-bold text-charcoal/60 hover:text-rose-600 cursor-pointer"
                   >
@@ -1696,6 +1869,7 @@ export default function StudyStudio({
                     {activeKit.suggestedQuestions.map((sq, idx) => (
                       <button
                         key={idx}
+                        type="button"
                         onClick={() => handleSendStudyChat(sq)}
                         disabled={isChatSending}
                         className="px-3 py-1.5 rounded-full bg-surface-container-low hover:bg-primary/5 border border-card-border text-[11px] font-semibold text-primary transition-all cursor-pointer text-left"
@@ -1740,10 +1914,12 @@ export default function StudyStudio({
                           <span>{msg.timestamp}</span>
                           {msg.sender === 'ai' && (
                             <button
+                              type="button"
                               onClick={() => {
                                 navigator.clipboard.writeText(msg.content);
                                 setCopiedId(msg.id);
-                                setTimeout(() => setCopiedId(null), 1500);
+                                setLiveStatus('Copied chat message.');
+                                scheduleTimeout(() => setCopiedId(null), 1500);
                               }}
                               className="hover:text-primary cursor-pointer"
                             >
@@ -1755,23 +1931,23 @@ export default function StudyStudio({
                     </div>
                   ))}
                   {isChatSending && (
-                    <div className="flex justify-start">
+                    <div role="status" className="flex justify-start">
                       <div className="bg-white border border-card-border rounded-2xl px-4 py-3 text-xs text-charcoal/70 flex items-center gap-2">
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#fe6a34]" />
-                        <span>Searching your study material & formulating answer...</span>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#fe6a34]" aria-hidden="true" />
+                        <span>Searching your study material &amp; formulating answer...</span>
                       </div>
                     </div>
                   )}
                   <div ref={chatEndRef} />
                 </div>
 
-                {/* Chat Input */}
+                {/* Chat Input with optional Voice Dictation */}
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
                     handleSendStudyChat();
                   }}
-                  className="flex gap-2"
+                  className="flex flex-wrap items-center gap-2"
                 >
                   <input
                     type="text"
@@ -1779,8 +1955,13 @@ export default function StudyStudio({
                     value={chatInput}
                     onChange={(e) => setChatInput(e.target.value)}
                     placeholder={`Ask any question about "${activeKit.title}"...`}
-                    className="flex-1 px-4 py-3 text-xs border border-card-border rounded-xl bg-surface-container-low focus:bg-white focus:border-primary focus:outline-hidden"
+                    className="flex-1 min-w-[200px] px-4 py-3 text-xs border border-card-border rounded-xl bg-surface-container-low focus:bg-white focus:border-primary focus:outline-hidden"
                     id="studio_chat_input"
+                  />
+                  <VoiceAssistant
+                    onSpeechResult={(transcript) =>
+                      setChatInput((prev) => (prev ? `${prev} ${transcript}` : transcript))
+                    }
                   />
                   <button
                     type="submit"
@@ -1788,7 +1969,7 @@ export default function StudyStudio({
                     className="px-5 py-3 rounded-xl bg-[#fe6a34] hover:bg-[#e05623] disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                     id="studio_chat_send"
                   >
-                    <Send className="w-4 h-4" />
+                    <Send className="w-4 h-4" aria-hidden="true" />
                     <span>Ask</span>
                   </button>
                 </form>
@@ -1798,10 +1979,10 @@ export default function StudyStudio({
         </div>
       ) : (
         <div className="bg-white border border-dashed border-card-border rounded-2xl p-10 text-center space-y-2">
-          <Sparkles className="w-10 h-10 text-[#fe6a34] mx-auto" />
-          <h4 className="text-base font-bold text-primary">No Study Kit Generated Yet</h4>
+          <Sparkles className="w-10 h-10 text-[#fe6a34] mx-auto" aria-hidden="true" />
+          <h3 className="text-base font-bold text-primary">No Study Kit Generated Yet</h3>
           <p className="text-xs text-charcoal/60 max-w-md mx-auto">
-            Choose <strong>YouTube Video Link</strong>, <strong>Upload Document (PDF/PPT/DOCX)</strong>, or <strong>Paste Study Content</strong> above, then click <strong>Generate Notes, Flashcards & Quiz</strong>.
+            Choose <strong>YouTube Video Link</strong>, <strong>Upload Document (PDF/PPT/DOCX)</strong>, or <strong>Paste Study Content</strong> above, then click <strong>Generate Notes, Flashcards &amp; Quiz</strong>.
           </p>
         </div>
       )}

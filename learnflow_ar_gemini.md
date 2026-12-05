@@ -63,14 +63,23 @@ LearnFlow AR is an AI-powered study platform built for **Hack2Skill Prompt Wars*
    - Connected to MongoDB Atlas cluster (`students`, `chapters`, `model3ditems`).
 7. ✅ **Module 7: AI Study Studio (Hackathon Core Transformer)**
    - `src/components/StudyStudio.tsx` & `server/studyStudio.ts`:
-     - Accepts **YouTube Video Links** (with transcript/caption & metadata extraction), **Documents** (`PDF`, `PPT`, `PPTX`, `DOCX`, `TXT`, `MD`), and **Pasted Study Content**.
-     - Generates **Structured Easy-to-Understand Notes** (overview, takeaways, concept sections with analogies, glossary, formulas, printable PDF export & markdown copy).
+     - Accepts **YouTube Video Links** (with SSRF-hardened transcript/caption & metadata extraction), **Documents** (`PDF`, `PPT`, `PPTX`, `DOCX`, `TXT`, `MD`, `CSV`), and **Pasted Study Content**.
+     - Generates **Structured Easy-to-Understand Notes** (overview, takeaways, concept sections with analogies, glossary, formulas, 2-minute quick revision cheat sheet, CSP-safe iframe PDF export & markdown copy).
      - Generates **AI Flashcards** (3D flip deck, mastery tracking, TTS narration, sync to main Revision Cards).
      - Generates **MCQ Quizzes** (interactive quiz mode + answer key mode, timer, accuracy tracking, detailed explanations).
-     - Provides **Material-Grounded AI Study Chat** (`/api/study/chat`) answering questions based strictly on the provided content.
+     - Provides **Material-Grounded AI Study Chat** (`/api/study/chat`) with voice dictation (STT) and scanned-PDF fallback context.
    - Upgraded `AIFlashcards.tsx` (`/api/flashcards/generate`) and `AIQuizGenerator.tsx` (`/api/quiz/generate`) for real structured AI generation.
+8. ✅ **Module 8: Production Security, WCAG 2.1 AA Accessibility, Testing & Cloud Run Readiness**
+   - **Security**: Isolated backend bundle into `dist-server/server.cjs` (zero server files/sourcemaps in static `dist/`), strict Helmet CSP (no `'unsafe-inline'` scripts, `object-src 'none'`, `frame-ancestors 'none'`, `Permissions-Policy`, HSTS), admin auth rate limiter (`5/15m`), HMAC token revocation (`/api/admin/session`, `/api/admin/logout`), constant-time HMAC comparison, unified DOCX & PPTX ZIP-bomb checks, magic-byte validation on PDF/PNG/JPEG/WEBP/PPT/`pdfBase64`, SSRF redirect blocking, prototype-pollution filtering, removed plaintext client `adminPin` storage.
+   - **Accessibility (WCAG 2.1 AA)**: Full semantic landmarks, skip-to-content links, strict heading hierarchy, zero nested interactive controls, `role="tablist"`/`tab`/`tabpanel`, `role="progressbar"`, `aria-live` status regions, global `Escape` + focus management on all modals, keyboard-accessible 3D hotspots & SVG diagrams, high-contrast `:focus-visible`, and `prefers-reduced-motion` support.
+   - **Efficiency & Quality**: React `ErrorBoundary`, `fetchWithTimeout`, RAF-throttled animations, fixed camera `MediaStream` / `URL.revokeObjectURL` / speech leaks, built-in gzip JSON compression, static asset `Cache-Control`, function-based Vite `manualChunks`, `noUnusedLocals` & `noUnusedParameters` enabled in `tsconfig.json`, GitHub Actions CI (`.github/workflows/ci.yml`), and multi-stage non-root `Dockerfile` with `HEALTHCHECK`.
+   - **Testing**: 31 automated Vitest tests across unit, API, component/accessibility, curriculum, and OWASP pentest suites (`npm test`, `npm run test:coverage`, `npm run security:test`).
+   - **Google Cloud CLI**: Installed Google Cloud SDK (`v594.0.1`) via `winget`, added `.gcloudignore` and `npm run deploy:gcp`.
 
 ## Commands & Scripts
-- Local Server: `start.bat` (runs on http://localhost:7676)
-- Build: `npm run build`
+- Local Server: `start.bat` or `npm run dev`
+- TypeScript Check: `npm run lint`
+- Full Test Suite: `npm test` / `npm run test:coverage` / `npm run security:test`
+- Production Build: `npm run build` (frontend -> `dist/`, backend -> `dist-server/server.cjs`)
+- Google Cloud Run Deploy: `npm run deploy:gcp`
 - Cloudflare Deploy: `npx wrangler pages deploy dist --project-name=learn-flow --branch=main`

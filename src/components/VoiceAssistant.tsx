@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { Volume2, VolumeX, Mic, MicOff, Play, Square, Sparkles } from 'lucide-react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { Volume2, Mic, MicOff, Square } from 'lucide-react';
 
 interface VoiceAssistantProps {
   textToSpeak?: string;
@@ -8,22 +8,55 @@ interface VoiceAssistantProps {
   autoPlay?: boolean;
 }
 
+interface SpeechRecognitionResultItem {
+  isFinal: boolean;
+  0: { transcript: string };
+}
+
+interface SpeechRecognitionEventLike {
+  resultIndex: number;
+  results: ArrayLike<SpeechRecognitionResultItem>;
+}
+
+interface SpeechRecognitionLike {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onstart: (() => void) | null;
+  onend: (() => void) | null;
+  onerror: (() => void) | null;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+
+type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
+
+interface WindowWithSpeechRecognition extends Window {
+  SpeechRecognition?: SpeechRecognitionConstructor;
+  webkitSpeechRecognition?: SpeechRecognitionConstructor;
+}
+
 export function useTextToSpeech() {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isSupported, setIsSupported] = useState(false);
 
   useEffect(() => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      setIsSupported(true);
-    }
+    const supported = typeof window !== 'undefined' && 'speechSynthesis' in window;
+    setIsSupported(supported);
+    return () => {
+      if (supported) {
+        window.speechSynthesis.cancel();
+      }
+    };
   }, []);
 
-  const speak = (text: string) => {
-    if (!isSupported || !text) return;
+  const speak = useCallback((text: string) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window) || !text) return;
 
-    window.speechSynthesis.cancel(); // Stop active speech
+    window.speechSynthesis.cancel();
 
-    // Clean markdown formatting before speaking
     const cleanText = text
       .replace(/[*_#$`~]/g, '')
       .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
@@ -39,14 +72,14 @@ export function useTextToSpeech() {
     utterance.onerror = () => setIsSpeaking(false);
 
     window.speechSynthesis.speak(utterance);
-  };
+  }, []);
 
-  const stop = () => {
-    if (isSupported) {
+  const stop = useCallback(() => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
       setIsSpeaking(false);
     }
-  };
+  }, []);
 
   return { speak, stop, isSpeaking, isSupported };
 }
@@ -54,56 +87,74 @@ export function useTextToSpeech() {
 export function useSpeechToText(onResult: (text: string) => void) {
   const [isListening, setIsListening] = useState(false);
   const [isSupported, setIsSupported] = useState(false);
-  const [recognition, setRecognition] = useState<any>(null);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const onResultRef = useRef(onResult);
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-      if (SpeechRecognition) {
-        setIsSupported(true);
-        const recog = new SpeechRecognition();
-        recog.continuous = false;
-        recog.interimResults = true;
-        recog.lang = 'en-US';
+    onResultRef.current = onResult;
+  }, [onResult]);
 
-        recog.onstart = () => setIsListening(true);
-        recog.onend = () => setIsListening(false);
-        recog.onerror = () => setIsListening(false);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const win = window as unknown as WindowWithSpeechRecognition;
+    const SpeechRecognitionCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SpeechRecognitionCtor) return;
 
-        recog.onresult = (event: any) => {
-          let transcript = '';
-          for (let i = event.resultIndex; i < event.results.length; i++) {
-            transcript += event.results[i][0].transcript;
-          }
-          if (event.results[0].isFinal) {
-            onResult(transcript);
-          }
-        };
+    setIsSupported(true);
+    const recog = new SpeechRecognitionCtor();
+    recog.continuous = false;
+    recog.interimResults = true;
+    recog.lang = 'en-US';
 
-        setRecognition(recog);
+    recog.onstart = () => setIsListening(true);
+    recog.onend = () => setIsListening(false);
+    recog.onerror = () => setIsListening(false);
+
+    recog.onresult = (event: SpeechRecognitionEventLike) => {
+      let transcript = '';
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        transcript += event.results[i][0].transcript;
       }
-    }
+      if (event.results[0]?.isFinal) {
+        onResultRef.current(transcript);
+      }
+    };
+
+    recognitionRef.current = recog;
+
+    return () => {
+      try {
+        recog.abort();
+      } catch {
+        // Ignore cleanup errors when recognition is idle
+      }
+      recognitionRef.current = null;
+    };
   }, []);
 
-  const startListening = () => {
-    if (recognition && !isListening) {
+  const startListening = useCallback(() => {
+    if (recognitionRef.current && !isListening) {
       try {
-        recognition.start();
+        recognitionRef.current.start();
       } catch (e) {
-        console.error("Speech recognition start failed", e);
+        if (import.meta.env.DEV) {
+          console.error('Speech recognition start failed', e);
+        }
       }
     }
-  };
+  }, [isListening]);
 
-  const stopListening = () => {
-    if (recognition && isListening) {
+  const stopListening = useCallback(() => {
+    if (recognitionRef.current && isListening) {
       try {
-        recognition.stop();
+        recognitionRef.current.stop();
       } catch (e) {
-        console.error("Speech recognition stop failed", e);
+        if (import.meta.env.DEV) {
+          console.error('Speech recognition stop failed', e);
+        }
       }
     }
-  };
+  }, [isListening]);
 
   return { startListening, stopListening, isListening, isSupported };
 }
@@ -112,12 +163,14 @@ export default function VoiceAssistant({
   textToSpeak,
   onSpeechResult,
   className = '',
-  autoPlay = false
+  autoPlay = false,
 }: VoiceAssistantProps) {
   const { speak, stop, isSpeaking, isSupported: ttsSupported } = useTextToSpeech();
-  const { startListening, stopListening, isListening, isSupported: sttSupported } = useSpeechToText((transcript) => {
-    if (onSpeechResult) onSpeechResult(transcript);
-  });
+  const { startListening, stopListening, isListening, isSupported: sttSupported } = useSpeechToText(
+    (transcript) => {
+      if (onSpeechResult) onSpeechResult(transcript);
+    }
+  );
 
   useEffect(() => {
     if (autoPlay && textToSpeak) {
@@ -126,13 +179,25 @@ export default function VoiceAssistant({
     return () => {
       stop();
     };
-  }, [textToSpeak]);
+  }, [autoPlay, textToSpeak, speak, stop]);
+
+  const statusAnnouncement = isListening
+    ? 'Listening for voice input'
+    : isSpeaking
+      ? 'Reading aloud'
+      : '';
 
   return (
     <div className={`flex items-center gap-2 ${className}`}>
+      <span role="status" aria-live="polite" className="sr-only">
+        {statusAnnouncement}
+      </span>
+
       {/* Text To Speech Trigger */}
       {textToSpeak && ttsSupported && (
         <button
+          type="button"
+          aria-pressed={isSpeaking}
           onClick={() => {
             if (isSpeaking) {
               stop();
@@ -140,7 +205,7 @@ export default function VoiceAssistant({
               speak(textToSpeak);
             }
           }}
-          title={isSpeaking ? "Stop Voice Audio" : "Listen to Explanation"}
+          title={isSpeaking ? 'Stop Voice Audio' : 'Listen to Explanation'}
           className={`p-2 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
             isSpeaking
               ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 animate-pulse'
@@ -149,12 +214,12 @@ export default function VoiceAssistant({
         >
           {isSpeaking ? (
             <>
-              <Square className="w-3.5 h-3.5 fill-current" />
+              <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
               <span>Stop Voice</span>
             </>
           ) : (
             <>
-              <Volume2 className="w-3.5 h-3.5" />
+              <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Read Aloud</span>
             </>
           )}
@@ -164,6 +229,8 @@ export default function VoiceAssistant({
       {/* Speech To Text Trigger */}
       {onSpeechResult && sttSupported && (
         <button
+          type="button"
+          aria-pressed={isListening}
           onClick={() => {
             if (isListening) {
               stopListening();
@@ -171,7 +238,7 @@ export default function VoiceAssistant({
               startListening();
             }
           }}
-          title={isListening ? "Listening... Click to stop" : "Speak to AI Tutor"}
+          title={isListening ? 'Listening... Click to stop' : 'Speak to AI Tutor'}
           className={`p-2 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
             isListening
               ? 'bg-rose-600 text-white border border-rose-500 animate-ping'
@@ -180,12 +247,12 @@ export default function VoiceAssistant({
         >
           {isListening ? (
             <>
-              <MicOff className="w-3.5 h-3.5" />
+              <MicOff className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Listening...</span>
             </>
           ) : (
             <>
-              <Mic className="w-3.5 h-3.5" />
+              <Mic className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Voice Dictation</span>
             </>
           )}

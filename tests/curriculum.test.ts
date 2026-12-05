@@ -18,9 +18,15 @@ describe('Curriculum & Chapter Content Integrity', () => {
     }
   });
 
-  it('extracts YouTube video IDs accurately in frontend ncertData helper', () => {
+  it('extracts YouTube video IDs safely and rejects injection/non-YouTube hosts', () => {
     expect(extractYouTubeId('https://www.youtube.com/watch?v=abc123XYZ90')).toBe('abc123XYZ90');
     expect(extractYouTubeId('https://youtu.be/abc123XYZ90')).toBe('abc123XYZ90');
+    expect(extractYouTubeId('https://www.youtube.com/embed/abc123XYZ90')).toBe('abc123XYZ90');
+    expect(extractYouTubeId('https://www.youtube.com/shorts/abc123XYZ90')).toBe('abc123XYZ90');
+    expect(extractYouTubeId('abc123XYZ90')).toBe('abc123XYZ90');
+    expect(extractYouTubeId('javascript:alert(1)')).toBeNull();
+    expect(extractYouTubeId('https://evilyoutube.com/watch?v=abc123XYZ90')).toBeNull();
+    expect(extractYouTubeId('https://www.youtube.com/watch?v=../../admin')).toBeNull();
     expect(extractYouTubeId(undefined)).toBeNull();
   });
 

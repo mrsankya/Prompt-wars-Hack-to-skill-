@@ -1,8 +1,19 @@
-import React, { useState, useEffect, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
 import { ClassLevel, SubjectName, StudyTask, Model3D, ChatMessage } from './types';
 import LandingPage from './components/LandingPage';
+import ErrorBoundary from './components/ErrorBoundary';
+import { fetchWithTimeout } from './utils/fetchWithTimeout';
 
 const Dashboard = lazy(() => import('./components/Dashboard'));
+
+interface ScannedModelInput {
+  name: string;
+  category: string;
+  description: string;
+  nodes?: string[];
+  subject?: SubjectName;
+  tasks?: Array<{ title: string; description: string }>;
+}
 
 export default function App() {
   // Session registration state
@@ -16,6 +27,7 @@ export default function App() {
   const [models, setModels] = useState<Model3D[]>([]);
   const [totalStudyTime, setTotalStudyTime] = useState(0); // in seconds
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   // 1. Initial bootloader: Load session & assets from localStorage
   useEffect(() => {
@@ -281,7 +293,7 @@ export default function App() {
   };
 
   const handleImportChapterPlanner = (
-    chapterTitle: string,
+    _chapterTitle: string,
     tasksToImport: Array<{ title: string; description: string; type: StudyTask['type'] }>,
     subject: SubjectName,
     grade: ClassLevel,
@@ -353,7 +365,7 @@ export default function App() {
   };
 
   // 8. Add newly scanned model from simulated scanning endpoint
-  const handleAddScannedModel = (scanned: any) => {
+  const handleAddScannedModel = (scanned: ScannedModelInput) => {
     const newModelId = `scanned_model_${Date.now()}`;
     const newModel: Model3D = {
       id: newModelId,
@@ -361,7 +373,7 @@ export default function App() {
       category: scanned.category,
       description: scanned.description,
       nodes: scanned.nodes || ['Structure Node A', 'Structure Node B'],
-      subject: scanned.subject || scanned.category as SubjectName || 'Biology',
+      subject: scanned.subject || (scanned.category as SubjectName) || 'Biology',
       classLevel: classLevel,
       scannedAt: 'Just Now',
       mastered: false
@@ -371,11 +383,11 @@ export default function App() {
 
     // Insert recommended tasks
     if (scanned.tasks) {
-      const generatedTasks: StudyTask[] = scanned.tasks.map((t: any, idx: number) => ({
+      const generatedTasks: StudyTask[] = scanned.tasks.map((t, idx) => ({
         id: `scanned_task_${Date.now()}_${idx}`,
         title: t.title,
         description: t.description,
-        subject: scanned.subject || scanned.category as SubjectName || 'Biology',
+        subject: scanned.subject || (scanned.category as SubjectName) || 'Biology',
         classLevel: classLevel,
         completed: false,
         type: 'scanned',
@@ -407,7 +419,7 @@ export default function App() {
 
     // Call server endpoint
     try {
-      const response = await fetch('/api/tutor/chat', {
+      const response = await fetchWithTimeout('/api/tutor/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -420,7 +432,7 @@ export default function App() {
           currentTopic: currentTopic,
           attachedFile: attachedFile
         })
-      });
+      }, 45000);
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
@@ -439,13 +451,15 @@ export default function App() {
 
       saveChatHistory([...updatedHistory, aiMsg]);
 
-    } catch (e: any) {
-      console.error("AI Tutor call failed:", e);
-      // Fallback
+    } catch (e: unknown) {
+      if (import.meta.env.DEV) {
+        console.error('AI Tutor call failed:', e);
+      }
+      const message = e instanceof Error ? e.message : 'An unexpected error occurred.';
       const errorMsg: ChatMessage = {
         id: `ai_error_${Date.now()}`,
         sender: 'ai',
-        content: `⚠️ **AI Tutor Error**: ${e.message || "An unexpected error occurred."}\n\n**Troubleshooting Suggestions**:\n- If you uploaded a large PDF/image, the payload size might be too large. Try a smaller file or ask a general text query.\n- If you configured a **GEMINI_API_KEY**, please double-check that it is valid and has sufficient quota in your **Settings/Secrets** panel.\n- If you are running locally without an API key, make sure the local dev server is responding properly.`,
+        content: `⚠️ **AI Tutor Error**: ${message}\n\n**Troubleshooting Suggestions**:\n- If you uploaded a large PDF/image, the payload size might be too large. Try a smaller file or ask a general text query.\n- If you configured a **GEMINI_API_KEY**, please double-check that it is valid and has sufficient quota.\n- If you are running locally without an API key, make sure the local dev server is responding properly.`,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       };
       saveChatHistory([...updatedHistory, errorMsg]);
@@ -453,7 +467,7 @@ export default function App() {
   };
 
   // 10. Import custom recommended task lists from chat
-  const handleImportTutorTasks = (tutorTasks: Array<{ title: string; description: string }>) => {
+  const handleImportTutorTasks = useCallback((tutorTasks: Array<{ title: string; description: string }>) => {
     const activeSubject = tasks[0]?.subject || 'Biology';
     const imported: StudyTask[] = tutorTasks.map((t, idx) => ({
       id: `ai_task_${Date.now()}_${idx}`,
@@ -468,8 +482,8 @@ export default function App() {
     }));
 
     saveTasks([...imported, ...tasks]);
-    alert(`Successfully imported ${tutorTasks.length} curriculum study tasks into your Task Planner!`);
-  };
+    setStatusNotice(`Successfully imported ${tutorTasks.length} curriculum study tasks into your Task Planner!`);
+  }, [classLevel, tasks]);
 
   // 11. Clear Chat & Regenerate Response Handlers
   const handleClearChat = () => {
@@ -500,7 +514,7 @@ export default function App() {
     try {
       const activeSubject = tasks[0]?.subject || 'Biology';
       
-      const response = await fetch('/api/tutor/chat', {
+      const response = await fetchWithTimeout('/api/tutor/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -513,10 +527,10 @@ export default function App() {
           attachedFile: lastUserMsg.attachedFile ? {
             name: lastUserMsg.attachedFile.name,
             mimeType: lastUserMsg.attachedFile.mimeType,
-            base64: "" // The backend knows about it or handles it.
+            base64: ""
           } : undefined
         })
-      });
+      }, 45000);
 
       if (!response.ok) {
         throw new Error(`Server responded with status ${response.status}`);
@@ -533,54 +547,85 @@ export default function App() {
       };
 
       saveChatHistory([...trimmedHistory, aiMsg]);
-    } catch (e: any) {
-      console.error("AI Tutor regeneration failed:", e);
+    } catch (e: unknown) {
+      if (import.meta.env.DEV) {
+        console.error('AI Tutor regeneration failed:', e);
+      }
+      const message = e instanceof Error ? e.message : 'An unexpected error occurred during regeneration.';
       const errorMsg: ChatMessage = {
         id: `ai_error_${Date.now()}`,
         sender: 'ai',
-        content: `⚠️ **AI Tutor Error**: ${e.message || "An unexpected error occurred during regeneration."}`,
+        content: `⚠️ **AI Tutor Error**: ${message}`,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       };
       saveChatHistory([...trimmedHistory, errorMsg]);
     }
   };
 
+  useEffect(() => {
+    if (!statusNotice) return;
+    const timer = setTimeout(() => setStatusNotice(null), 5000);
+    return () => clearTimeout(timer);
+  }, [statusNotice]);
+
   return (
     <>
+      <div role="status" aria-live="polite" className="fixed bottom-4 right-4 z-50 pointer-events-none">
+        {statusNotice && (
+          <div className="pointer-events-auto bg-[#001736] text-white text-sm font-medium px-4 py-3 rounded-xl shadow-lg border border-white/15 flex items-center gap-3">
+            <span>{statusNotice}</span>
+            <button
+              type="button"
+              aria-label="Dismiss notification"
+              onClick={() => setStatusNotice(null)}
+              className="text-white/75 hover:text-white text-xs font-bold px-1.5 py-0.5 rounded"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+      </div>
+
       {!isRegistered ? (
         <LandingPage onRegister={handleRegister} />
       ) : (
-        <Suspense
-          fallback={
-            <div role="status" className="min-h-screen flex items-center justify-center bg-[#fafafc] text-sm font-bold text-primary">
-              Loading LearnFlow workspace...
-            </div>
-          }
-        >
-          <Dashboard
-            userName={userName}
-            userEmail={userEmail}
-            classLevel={classLevel}
-            onLogout={handleLogout}
-            tasks={tasks}
-            onSaveTasks={saveTasks}
-            onSaveModels={saveModels}
-            onAddTask={handleAddTask}
-            onImportChapterPlanner={handleImportChapterPlanner}
-            onToggleTask={handleToggleTask}
-            onDeleteTask={handleDeleteTask}
-            onUpdateStudyTime={handleUpdateStudyTime}
-            totalStudyTime={totalStudyTime}
-            models={models}
-            onMasterModel={handleMasterModel}
-            onAddScannedModel={handleAddScannedModel}
-            chatHistory={chatHistory}
-            onSendChatMessage={handleSendChatMessage}
-            onImportTutorTasks={handleImportTutorTasks}
-            onClearChat={handleClearChat}
-            onRegenerateResponse={handleRegenerateResponse}
-          />
-        </Suspense>
+        <ErrorBoundary fallbackTitle="Workspace encountered an error">
+          <Suspense
+            fallback={
+              <div
+                role="status"
+                aria-live="polite"
+                className="min-h-screen flex items-center justify-center bg-[#fafafc] text-sm font-bold text-primary"
+              >
+                Loading LearnFlow workspace...
+              </div>
+            }
+          >
+            <Dashboard
+              userName={userName}
+              userEmail={userEmail}
+              classLevel={classLevel}
+              onLogout={handleLogout}
+              tasks={tasks}
+              onSaveTasks={saveTasks}
+              onSaveModels={saveModels}
+              onAddTask={handleAddTask}
+              onImportChapterPlanner={handleImportChapterPlanner}
+              onToggleTask={handleToggleTask}
+              onDeleteTask={handleDeleteTask}
+              onUpdateStudyTime={handleUpdateStudyTime}
+              totalStudyTime={totalStudyTime}
+              models={models}
+              onMasterModel={handleMasterModel}
+              onAddScannedModel={handleAddScannedModel}
+              chatHistory={chatHistory}
+              onSendChatMessage={handleSendChatMessage}
+              onImportTutorTasks={handleImportTutorTasks}
+              onClearChat={handleClearChat}
+              onRegenerateResponse={handleRegenerateResponse}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
     </>
   );

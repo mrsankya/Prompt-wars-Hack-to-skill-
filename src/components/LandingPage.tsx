@@ -1,21 +1,20 @@
-import React, { useState } from 'react';
-import { 
-  Play, 
-  ArrowRight, 
-  User, 
-  Mail, 
-  GraduationCap, 
-  Sparkles, 
-  Brain, 
-  Box, 
-  Bot, 
-  Compass, 
-  Upload, 
-  Layers, 
-  CheckCircle, 
-  FlaskConical,
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  Play,
+  ArrowRight,
+  User,
+  Mail,
+  GraduationCap,
+  Sparkles,
+  Brain,
+  Box,
+  Bot,
+  Compass,
+  Upload,
+  Layers,
+  CheckCircle,
   Check,
-  ArrowLeft
+  ArrowLeft,
 } from 'lucide-react';
 import { ClassLevel } from '../types';
 
@@ -32,6 +31,29 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
   const [email, setEmail] = useState('');
   const [classLevel, setClassLevel] = useState<ClassLevel>('11th');
   const [demoModalOpen, setDemoModalOpen] = useState(false);
+  const demoCloseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const demoTriggerBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const scrollToTop = () => {
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: prefersReduced ? 'auto' : 'smooth' });
+  };
+
+  useEffect(() => {
+    if (!demoModalOpen) return;
+    demoCloseBtnRef.current?.focus();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setDemoModalOpen(false);
+        demoTriggerBtnRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [demoModalOpen]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -42,12 +64,12 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
   const handleOpenRegister = (e?: React.MouseEvent) => {
     if (e) e.preventDefault();
     setShowRegisterPage(true);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    scrollToTop();
   };
 
   const handleBackToHome = () => {
     setShowRegisterPage(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    scrollToTop();
   };
 
   // Dedicated Registration Page View
@@ -67,7 +89,7 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
             <div className="flex items-center gap-3">
               <img 
                 src="/learnflow-logo.png" 
-                alt="LearnFlow AR Logo" 
+                alt="" 
                 className="h-10 w-auto object-contain rounded-lg shadow-2xs"
                 referrerPolicy="no-referrer"
               />
@@ -77,10 +99,11 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
             </div>
 
             <button
+              type="button"
               onClick={handleBackToHome}
               className="inline-flex items-center gap-2 text-xs font-bold text-charcoal/70 hover:text-primary transition-colors py-2 px-4 rounded-full border border-card-border hover:bg-surface-container-low cursor-pointer"
             >
-              <ArrowLeft className="w-4 h-4" />
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
               <span>Back to Home</span>
             </button>
           </div>
@@ -96,7 +119,7 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
                 Start Your Journey Today
               </h1>
               <p className="text-xs md:text-sm text-charcoal/65 leading-relaxed">
-                Enroll in LearnFlow AR Academic Excellence Platform to unlock real-time 3D modules and smart study checklists.
+                Enter LearnFlow AI Study Studio to turn YouTube videos, PDFs, PPTs, DOCX files, and notes into structured notes, flashcards, MCQ quizzes, grounded AI chat, and 3D/AR visualizations.
               </p>
             </div>
 
@@ -158,7 +181,7 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
                 id="btn_submit_landing_form"
               >
                 <span>Submit Application & Enter Dashboard</span>
-                <ArrowRight className="w-4 h-4" />
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </button>
             </form>
           </div>
@@ -188,7 +211,7 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
           <div className="flex items-center gap-3">
             <img 
               src="/learnflow-logo.png" 
-              alt="LearnFlow AR Logo" 
+              alt="" 
               className="h-10 w-auto object-contain rounded-lg shadow-2xs"
               referrerPolicy="no-referrer"
             />
@@ -210,7 +233,8 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
             <a href="#demo" className="text-sm font-semibold text-charcoal/70 hover:text-[#00696f] transition-colors py-1">
               Demo
             </a>
-            <button 
+            <button
+              type="button"
               onClick={handleOpenRegister} 
               className="text-sm font-semibold text-charcoal/70 hover:text-[#00696f] transition-colors py-1 cursor-pointer"
             >
@@ -220,12 +244,14 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
 
           <div className="flex items-center gap-3">
             <button
+              type="button"
               onClick={handleOpenRegister}
               className="hidden sm:inline-flex items-center gap-2 px-5 py-2.5 rounded-full border border-primary/20 text-xs font-bold text-primary hover:bg-primary/5 transition-all cursor-pointer"
             >
               Log In
             </button>
-            <button 
+            <button
+              type="button"
               onClick={handleOpenRegister}
               className="px-5 py-2.5 rounded-full bg-primary hover:bg-primary-light text-white text-xs font-bold shadow-md hover:shadow-lg transition-all transform hover:scale-105 active:scale-95 cursor-pointer"
             >
@@ -245,34 +271,37 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
           {/* Left Hero Content */}
           <div className="flex-1 space-y-6 text-center lg:text-left animate-slide-up">
             <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full glass-surface border border-cyan-200 text-[#00696f] text-xs font-bold tracking-wide ai-glow shadow-xs">
-              <Sparkles className="w-4 h-4 text-secondary animate-pulse" />
-              <span>AI Powered Learning Revolution</span>
+              <Sparkles className="w-4 h-4 text-secondary animate-pulse" aria-hidden="true" />
+              <span>AI Study Studio • Hack2Skill Prompt Wars</span>
             </div>
 
             <h1 className="text-4xl md:text-5xl lg:text-6xl font-extrabold font-display text-primary leading-[1.15] tracking-tight">
-              See Your Textbooks <br className="hidden sm:inline" />
-              <span className="gradient-text">Come to Life</span>
+              Turn Any Content Into <br className="hidden sm:inline" />
+              <span className="gradient-text">Mastery in Seconds</span>
             </h1>
 
             <p className="text-base md:text-lg text-charcoal/70 max-w-xl mx-auto lg:mx-0 leading-relaxed font-normal">
-              Stop reading about the universe—step inside it. LearnFlow AR uses advanced spatial computing to transform any physical textbook into a living, breathing 3D laboratory.
+              Paste a YouTube lecture link, upload PDF, PPT/PPTX, or DOCX files, or drop raw notes. LearnFlow AI Study Studio transforms them into crystal-clear structured notes, active-recall flashcards, MCQ quizzes with explanations, and material-grounded AI chat—plus interactive 3D/AR models.
             </p>
 
             <div className="flex flex-wrap justify-center lg:justify-start gap-4 pt-2">
               <button
+                type="button"
                 onClick={handleOpenRegister}
                 className="px-8 py-3.5 rounded-full bg-primary hover:bg-primary-light text-white font-bold text-sm shadow-lg shadow-primary/25 hover:shadow-xl transition-all flex items-center gap-2 transform hover:scale-105 active:scale-95 cursor-pointer"
               >
                 <span>Get Started</span>
-                <ArrowRight className="w-4 h-4 text-secondary" />
+                <ArrowRight className="w-4 h-4 text-secondary" aria-hidden="true" />
               </button>
 
               <button
+                type="button"
+                ref={demoTriggerBtnRef}
                 onClick={() => setDemoModalOpen(true)}
                 className="px-8 py-3.5 rounded-full glass-surface border border-card-border hover:bg-white text-primary font-bold text-sm shadow-xs transition-all flex items-center gap-2 hover:shadow-md cursor-pointer"
                 id="btn_play_demo"
               >
-                <Play className="w-4 h-4 fill-primary text-primary" />
+                <Play className="w-4 h-4 fill-primary text-primary" aria-hidden="true" />
                 <span>Live Demo</span>
               </button>
             </div>
@@ -280,15 +309,15 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
             {/* Feature Highlights Row */}
             <div className="flex flex-wrap items-center justify-center lg:justify-start gap-6 pt-6 text-xs font-bold text-charcoal/65 border-t border-card-border/60">
               <div className="flex items-center gap-2">
-                <CheckCircle className="w-4 h-4 text-[#00696f]" />
+                <CheckCircle className="w-4 h-4 text-[#00696f]" aria-hidden="true" />
                 <span>YouTube, PDF, PPT & DOCX</span>
               </div>
               <div className="flex items-center gap-2">
-                <Layers className="w-4 h-4 text-[#00696f]" />
+                <Layers className="w-4 h-4 text-[#00696f]" aria-hidden="true" />
                 <span>Notes, Flashcards & MCQs</span>
               </div>
               <div className="flex items-center gap-2">
-                <Bot className="w-4 h-4 text-[#00696f]" />
+                <Bot className="w-4 h-4 text-[#00696f]" aria-hidden="true" />
                 <span>Material-Grounded AI Chat</span>
               </div>
             </div>
@@ -304,7 +333,8 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
               <div className="overflow-hidden rounded-xl bg-white border border-white/80">
                 <img
                   src={heroReferenceImage}
-                  alt="LearnFlow AR E-learning environment with laptop and interactive 3D books"
+                  alt="LearnFlow AI Study Studio workspace with digital notes, flashcards, and interactive 3D textbooks"
+                  decoding="async"
                   className="w-full h-auto max-h-[520px] object-cover object-center transform transition-transform duration-700 group-hover:scale-[1.02]"
                 />
               </div>
@@ -312,11 +342,11 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
               {/* Floating Badge Overlay */}
               <div className="absolute -bottom-4 -left-4 sm:left-4 glass-surface border border-white/90 bg-white/90 backdrop-blur-md rounded-xl p-3 shadow-lg flex items-center gap-3">
                 <div className="w-9 h-9 rounded-lg bg-[#00696f]/10 flex items-center justify-center text-[#00696f]">
-                  <Brain className="w-5 h-5" />
+                  <Brain className="w-5 h-5" aria-hidden="true" />
                 </div>
                 <div>
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-charcoal/50">Spatial Study Active</p>
-                  <p className="text-xs font-bold text-primary">Scan. Explore. Master.</p>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-charcoal/50">AI Study Studio Active</p>
+                  <p className="text-xs font-bold text-primary">Upload. Synthesize. Master.</p>
                 </div>
               </div>
             </div>
@@ -328,10 +358,10 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
           <div className="max-w-7xl mx-auto">
             <div className="text-center max-w-2xl mx-auto mb-16 space-y-3">
               <h2 className="text-3xl md:text-4xl font-bold font-display text-primary">
-                Learning That Truly Understands You
+                One AI Platform for Every Study Format
               </h2>
               <p className="text-sm md:text-base text-charcoal/65 leading-relaxed">
-                Our core engine combines neural networking with spatial mapping to create seamless educational overlays.
+                From long YouTube lectures to dense PDFs and slide decks, LearnFlow builds a complete interactive study kit automatically.
               </p>
             </div>
 
@@ -339,44 +369,44 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
               {/* Card 1 */}
               <div className="glass-surface p-7 rounded-2xl border border-card-border/80 hover:border-[#00696f]/40 transition-all duration-300 shadow-xs hover:-translate-y-2 hover:shadow-xl group">
                 <div className="w-12 h-12 rounded-xl bg-[#00696f]/10 text-[#00696f] flex items-center justify-center mb-5 group-hover:scale-110 transition-transform">
-                  <Brain className="w-6 h-6" />
+                  <Brain className="w-6 h-6" aria-hidden="true" />
                 </div>
-                <h3 className="text-lg font-bold text-primary mb-2">AI Concept Understanding</h3>
+                <h3 className="text-lg font-bold text-primary mb-2">Structured Easy Notes</h3>
                 <p className="text-xs text-charcoal/65 leading-relaxed">
-                  Advanced NLP deciphers complex scientific principles from static pages instantly.
+                  Distills YouTube transcripts, PDFs, PPTX slides, and DOCX files into overviews, analogies, glossaries, cheat sheets, and printable PDFs.
                 </p>
               </div>
 
               {/* Card 2 */}
               <div className="glass-surface p-7 rounded-2xl border border-card-border/80 hover:border-secondary/40 transition-all duration-300 shadow-xs hover:-translate-y-2 hover:shadow-xl group">
                 <div className="w-12 h-12 rounded-xl bg-secondary/10 text-secondary flex items-center justify-center mb-5 group-hover:scale-110 transition-transform">
-                  <Layers className="w-6 h-6" />
+                  <Layers className="w-6 h-6" aria-hidden="true" />
                 </div>
-                <h3 className="text-lg font-bold text-primary mb-2">Real-Time Visual Generation</h3>
+                <h3 className="text-lg font-bold text-primary mb-2">Flashcards &amp; MCQ Quizzes</h3>
                 <p className="text-xs text-charcoal/65 leading-relaxed">
-                  Generative AI constructs hyper-accurate 3D models based on text descriptions.
+                  Auto-generates active-recall 3D flip flashcards with mnemonics and timed MCQ quizzes with instant answer explanations.
                 </p>
               </div>
 
               {/* Card 3 */}
               <div className="glass-surface p-7 rounded-2xl border border-card-border/80 hover:border-[#00696f]/40 transition-all duration-300 shadow-xs hover:-translate-y-2 hover:shadow-xl group">
                 <div className="w-12 h-12 rounded-xl bg-[#00696f]/10 text-[#00696f] flex items-center justify-center mb-5 group-hover:scale-110 transition-transform">
-                  <Bot className="w-6 h-6" />
+                  <Bot className="w-6 h-6" aria-hidden="true" />
                 </div>
-                <h3 className="text-lg font-bold text-primary mb-2">Intelligent AI Tutor</h3>
+                <h3 className="text-lg font-bold text-primary mb-2">Material-Grounded AI Chat</h3>
                 <p className="text-xs text-charcoal/65 leading-relaxed">
-                  Your 24/7 personal professor answering questions and guiding explorations.
+                  Ask follow-up doubts answered strictly from your uploaded documents, lecture videos, or pasted notes with voice narration.
                 </p>
               </div>
 
               {/* Card 4 */}
               <div className="glass-surface p-7 rounded-2xl border border-card-border/80 hover:border-secondary/40 transition-all duration-300 shadow-xs hover:-translate-y-2 hover:shadow-xl group">
                 <div className="w-12 h-12 rounded-xl bg-secondary/10 text-secondary flex items-center justify-center mb-5 group-hover:scale-110 transition-transform">
-                  <Compass className="w-6 h-6" />
+                  <Compass className="w-6 h-6" aria-hidden="true" />
                 </div>
-                <h3 className="text-lg font-bold text-primary mb-2">AR Based Exploration</h3>
+                <h3 className="text-lg font-bold text-primary mb-2">Interactive 3D &amp; AR Lab</h3>
                 <p className="text-xs text-charcoal/65 leading-relaxed">
-                  Interact with models using gesture controls for a truly immersive experience.
+                  Explore NCERT chapters in 3D with exploded views, X-Ray wireframe, interactive hotspots, and live WebXR camera AR.
                 </p>
               </div>
             </div>
@@ -388,10 +418,10 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
           <div className="glass-surface rounded-3xl border border-card-border/80 p-8 md:p-14 shadow-lg text-center space-y-8">
             <div className="max-w-2xl mx-auto space-y-3">
               <h2 className="text-2xl md:text-3xl font-bold font-display text-primary">
-                How Your Study Session Transforms
+                How Your Study Material Transforms
               </h2>
               <p className="text-xs md:text-sm text-charcoal/65">
-                Witness the seamless transformation from physical ink to digital life through our proprietary AR stack.
+                Witness the end-to-end Gemini AI pipeline turning raw content into exam-ready understanding.
               </p>
             </div>
 
@@ -400,9 +430,9 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
                 <div className="w-8 h-8 rounded-full bg-primary text-white text-xs font-bold flex items-center justify-center">
                   1
                 </div>
-                <h4 className="text-sm font-bold text-primary">Textbook Scanning</h4>
+                <h3 className="text-sm font-bold text-primary">Add Any Source</h3>
                 <p className="text-xs text-charcoal/60 leading-relaxed">
-                  Upload or scan any page from Class 11 or 12 STEM textbooks.
+                  Paste a YouTube link, upload PDF/PPT/PPTX/DOCX/TXT files, or paste lecture notes directly.
                 </p>
               </div>
 
@@ -410,9 +440,9 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
                 <div className="w-8 h-8 rounded-full bg-[#00696f] text-white text-xs font-bold flex items-center justify-center">
                   2
                 </div>
-                <h4 className="text-sm font-bold text-primary">AI Neural Analysis</h4>
+                <h3 className="text-sm font-bold text-primary">AI Synthesis Engine</h3>
                 <p className="text-xs text-charcoal/60 leading-relaxed">
-                  Gemini AI extracts concepts, terms, and key structural parameters.
+                  Extracts transcripts, slides, and key terms, then structures easy-to-read explanations &amp; analogies.
                 </p>
               </div>
 
@@ -420,9 +450,9 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
                 <div className="w-8 h-8 rounded-full bg-secondary text-white text-xs font-bold flex items-center justify-center">
                   3
                 </div>
-                <h4 className="text-sm font-bold text-primary">3D Model Generation</h4>
+                <h3 className="text-sm font-bold text-primary">Flashcards &amp; Quizzes</h3>
                 <p className="text-xs text-charcoal/60 leading-relaxed">
-                  Interactive spatial 3D models render instantly in full detail.
+                  Generates spaced-repetition flashcards and interactive MCQ quizzes with detailed explanations.
                 </p>
               </div>
 
@@ -430,9 +460,9 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
                 <div className="w-8 h-8 rounded-full bg-primary text-white text-xs font-bold flex items-center justify-center">
                   4
                 </div>
-                <h4 className="text-sm font-bold text-primary">Interactive Mastery</h4>
+                <h3 className="text-sm font-bold text-primary">Grounded AI Chat</h3>
                 <p className="text-xs text-charcoal/60 leading-relaxed">
-                  Ask AI Tutor questions while dissecting the model in real time.
+                  Chat directly with your study kit to clarify tough concepts, ask for examples, or export PDFs.
                 </p>
               </div>
             </div>
@@ -442,8 +472,8 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
         {/* 5. How It Works Steps */}
         <section id="how-it-works" className="py-20 px-6 md:px-12 max-w-7xl mx-auto">
           <div className="text-center max-w-2xl mx-auto mb-16 space-y-3">
-            <h2 className="text-3xl font-bold font-display text-primary">Four Steps to Spatial Mastery</h2>
-            <p className="text-sm text-charcoal/65">Experience learning designed around curiosity and intuition.</p>
+            <h2 className="text-3xl font-bold font-display text-primary">Four Steps to Smarter Revision</h2>
+            <p className="text-sm text-charcoal/65">Designed around active recall, clarity, and deep conceptual mastery.</p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8 relative">
@@ -453,11 +483,11 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
                 <span className="absolute -top-2 -right-2 w-7 h-7 rounded-full bg-primary text-white text-xs font-bold flex items-center justify-center shadow-xs">
                   1
                 </span>
-                <Upload className="w-8 h-8 text-[#00696f]" />
+                <Upload className="w-8 h-8 text-[#00696f]" aria-hidden="true" />
               </div>
-              <h4 className="text-base font-bold text-primary mb-2">Upload Content</h4>
+              <h3 className="text-base font-bold text-primary mb-2">Import Material</h3>
               <p className="text-xs text-charcoal/65 leading-relaxed">
-                Snap a photo of any page or select a chapter from your syllabus.
+                Drop a YouTube URL, upload PDF/PPTX/DOCX slides, or paste classroom notes.
               </p>
             </div>
 
@@ -467,11 +497,11 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
                 <span className="absolute -top-2 -right-2 w-7 h-7 rounded-full bg-[#00696f] text-white text-xs font-bold flex items-center justify-center shadow-xs">
                   2
                 </span>
-                <Brain className="w-8 h-8 text-primary" />
+                <Brain className="w-8 h-8 text-primary" aria-hidden="true" />
               </div>
-              <h4 className="text-base font-bold text-primary mb-2">AI Understands</h4>
+              <h3 className="text-base font-bold text-primary mb-2">Generate Study Kit</h3>
               <p className="text-xs text-charcoal/65 leading-relaxed">
-                Our neural engine extracts key concepts and relationships.
+                Gemini AI builds easy notes, key takeaways, glossary terms, and revision cheat sheets.
               </p>
             </div>
 
@@ -481,11 +511,11 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
                 <span className="absolute -top-2 -right-2 w-7 h-7 rounded-full bg-secondary text-white text-xs font-bold flex items-center justify-center shadow-xs">
                   3
                 </span>
-                <Box className="w-8 h-8 text-secondary" />
+                <Box className="w-8 h-8 text-secondary" aria-hidden="true" />
               </div>
-              <h4 className="text-base font-bold text-primary mb-2">Generate Visuals</h4>
+              <h3 className="text-base font-bold text-primary mb-2">Practice &amp; Recall</h3>
               <p className="text-xs text-charcoal/65 leading-relaxed">
-                Custom 3D environments are rendered in your spatial view.
+                Drill 3D flip flashcards, complete timed MCQ quizzes, and inspect 3D/AR models.
               </p>
             </div>
 
@@ -495,11 +525,11 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
                 <span className="absolute -top-2 -right-2 w-7 h-7 rounded-full bg-primary text-white text-xs font-bold flex items-center justify-center shadow-xs">
                   4
                 </span>
-                <GraduationCap className="w-8 h-8 text-[#00696f]" />
+                <GraduationCap className="w-8 h-8 text-[#00696f]" aria-hidden="true" />
               </div>
-              <h4 className="text-base font-bold text-primary mb-2">Explore & Learn</h4>
+              <h3 className="text-base font-bold text-primary mb-2">Ask &amp; Master</h3>
               <p className="text-xs text-charcoal/65 leading-relaxed">
-                Interact with the content as if it were physically present.
+                Ask material-grounded AI chat questions and export crisp PDF revision sheets.
               </p>
             </div>
           </div>
@@ -513,21 +543,21 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
                 Your Personal <span className="gradient-text">AI Learning</span> Companion
               </h2>
               <p className="text-sm text-charcoal/70 leading-relaxed">
-                Never get stuck again. Our integrated AI Tutor doesn't just give answers—it creates tailored visual analogies and step-by-step interactive breakdowns based on your unique learning style.
+                Never get stuck again. Our material-grounded AI chat doesn't just give generic answers—it cites your uploaded slides, videos, and notes to create tailored analogies and step-by-step breakdowns.
               </p>
 
               <ul className="space-y-3 pt-2">
                 <li className="flex items-start gap-3 text-xs md:text-sm font-semibold text-charcoal">
-                  <Check className="w-5 h-5 text-[#00696f] shrink-0 mt-0.5" />
-                  <span>Adaptive explanations based on Class 11 & 12 curriculum</span>
+                  <Check className="w-5 h-5 text-[#00696f] shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>Grounded strictly in your YouTube links, PDFs, PPTX decks, and DOCX files</span>
                 </li>
                 <li className="flex items-start gap-3 text-xs md:text-sm font-semibold text-charcoal">
-                  <Check className="w-5 h-5 text-[#00696f] shrink-0 mt-0.5" />
-                  <span>On-demand visual demonstrations for any STEM query</span>
+                  <Check className="w-5 h-5 text-[#00696f] shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>Instant flashcards, MCQ quizzes with explanations, and 3D visual labs</span>
                 </li>
                 <li className="flex items-start gap-3 text-xs md:text-sm font-semibold text-charcoal">
-                  <Check className="w-5 h-5 text-[#00696f] shrink-0 mt-0.5" />
-                  <span>Real-time voice and text interaction built right in</span>
+                  <Check className="w-5 h-5 text-[#00696f] shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>Built-in voice narration (TTS), voice dictation (STT), and PDF export</span>
                 </li>
               </ul>
             </div>
@@ -538,15 +568,17 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
                   <img
                     src={aiTutorImage}
                     alt="Student with headphones learning with LearnFlow AI Tutor"
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-auto max-h-[480px] object-cover object-center transform transition-transform duration-700 group-hover:scale-[1.02]"
                   />
                   {/* Floating AI Speech Overlay */}
                   <div className="absolute bottom-4 left-4 right-4 p-3.5 bg-white/95 backdrop-blur-md rounded-xl shadow-lg border border-white/80 flex items-center gap-3">
                     <div className="w-8 h-8 rounded-lg bg-secondary/20 flex items-center justify-center text-secondary shrink-0">
-                      <Bot className="w-4 h-4" />
+                      <Bot className="w-4 h-4" aria-hidden="true" />
                     </div>
                     <p className="text-xs font-semibold text-primary">
-                      “Hey! Need help with this physics or chemistry concept?”
+                      “Need a simple analogy or quick quiz from your uploaded lecture notes?”
                     </p>
                   </div>
                 </div>
@@ -608,48 +640,75 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
             </p>
             <div className="pt-2">
               <button
+                type="button"
                 onClick={handleOpenRegister}
                 className="inline-flex items-center gap-2 px-8 py-4 rounded-full bg-white text-primary font-extrabold text-sm hover:bg-cyan-50 transition-colors shadow-lg cursor-pointer"
               >
                 <span>Get Started Now</span>
-                <ArrowRight className="w-4 h-4 text-secondary" />
+                <ArrowRight className="w-4 h-4 text-secondary" aria-hidden="true" />
               </button>
             </div>
           </div>
         </section>
       </main>
 
-      {/* 60-Second Demo Modal */}
+      {/* Interactive AI Study Studio Preview Modal */}
       {demoModalOpen && (
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="demo_modal_title"
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setDemoModalOpen(false);
-          }}
           className="fixed inset-0 bg-primary/80 backdrop-blur-xs flex items-center justify-center p-6 z-50 animate-fade-in"
         >
           <div className="bg-white border border-card-border rounded-2xl p-6 max-w-lg w-full shadow-2xl relative space-y-4">
-            <h3 id="demo_modal_title" className="text-lg font-bold text-primary font-display">Simulated Interactive 3D Video Demo</h3>
-            <p className="text-xs text-charcoal/65 leading-relaxed">
-              Watch how our spatial transformation matches page contents to interactive 3D structures.
+            <h2 id="demo_modal_title" className="text-lg font-bold text-primary font-display">
+              AI Study Studio — Instant Transformation Preview
+            </h2>
+            <p className="text-xs text-charcoal/70 leading-relaxed">
+              See how LearnFlow converts any YouTube video, PDF/PPTX/DOCX document, or pasted lecture notes into a complete interactive learning kit:
             </p>
 
-            <div className="w-full h-52 bg-primary rounded-xl relative flex items-center justify-center overflow-hidden">
-              <div className="absolute top-2 left-2 bg-secondary text-white font-mono text-[9px] px-2 py-0.5 rounded font-semibold animate-pulse">
-                PROTOTYPE DEMO PLAYING
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left">
+              <div className="p-3.5 rounded-xl bg-surface-container-low border border-card-border/70">
+                <p className="text-[11px] font-extrabold text-[#00696f] uppercase tracking-wider">1. Multi-Format Input</p>
+                <p className="text-xs text-charcoal/75 mt-1">YouTube transcripts, PDF OCR, PPTX slides + speaker notes, DOCX, TXT, or Markdown.</p>
               </div>
-              <Compass className="w-12 h-12 text-secondary animate-spin" style={{ animationDuration: '6s' }} />
+              <div className="p-3.5 rounded-xl bg-surface-container-low border border-card-border/70">
+                <p className="text-[11px] font-extrabold text-primary uppercase tracking-wider">2. Structured Notes</p>
+                <p className="text-xs text-charcoal/75 mt-1">Executive overview, key takeaways, analogies, glossary, cheat sheets &amp; PDF export.</p>
+              </div>
+              <div className="p-3.5 rounded-xl bg-surface-container-low border border-card-border/70">
+                <p className="text-[11px] font-extrabold text-secondary uppercase tracking-wider">3. Flashcards &amp; MCQs</p>
+                <p className="text-xs text-charcoal/75 mt-1">Active-recall 3D flip cards with TTS narration plus timed MCQ quizzes with explanations.</p>
+              </div>
+              <div className="p-3.5 rounded-xl bg-surface-container-low border border-card-border/70">
+                <p className="text-[11px] font-extrabold text-[#00696f] uppercase tracking-wider">4. Grounded AI Chat</p>
+                <p className="text-xs text-charcoal/75 mt-1">Ask doubts answered strictly from your uploaded material with zero hallucinated fluff.</p>
+              </div>
             </div>
 
-            <div className="flex justify-end">
+            <div className="flex items-center justify-end gap-3 pt-2">
               <button
-                onClick={() => setDemoModalOpen(false)}
-                className="bg-primary hover:bg-primary-light text-white text-xs px-5 py-2.5 rounded-xl font-bold cursor-pointer transition-all shadow-xs"
+                type="button"
+                ref={demoCloseBtnRef}
+                onClick={() => {
+                  setDemoModalOpen(false);
+                  demoTriggerBtnRef.current?.focus();
+                }}
+                className="border border-card-border text-charcoal hover:bg-surface-container-low text-xs px-4 py-2.5 rounded-xl font-bold cursor-pointer transition-all"
                 id="btn_close_demo"
               >
-                Close Demo
+                Close Preview
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDemoModalOpen(false);
+                  handleOpenRegister();
+                }}
+                className="bg-primary hover:bg-primary-light text-white text-xs px-5 py-2.5 rounded-xl font-bold cursor-pointer transition-all shadow-xs"
+              >
+                Launch AI Study Studio
               </button>
             </div>
           </div>
@@ -663,7 +722,9 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
             <div className="flex items-center gap-2 justify-center md:justify-start">
               <img 
                 src="/learnflow-logo.png" 
-                alt="LearnFlow AR" 
+                alt="" 
+                loading="lazy"
+                decoding="async"
                 className="h-8 w-auto object-contain rounded-lg bg-white/95 p-0.5"
                 referrerPolicy="no-referrer"
               />
@@ -674,12 +735,12 @@ export default function LandingPage({ onRegister }: LandingPageProps) {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center justify-center gap-6 text-xs text-white/70">
+          <nav aria-label="Footer navigation" className="flex flex-wrap items-center justify-center gap-6 text-xs text-white/70">
             <a href="#home" className="hover:text-white transition-colors">Home</a>
             <a href="#features" className="hover:text-white transition-colors">Features</a>
             <a href="#how-it-works" className="hover:text-white transition-colors">How It Works</a>
-            <button onClick={handleOpenRegister} className="hover:text-white transition-colors cursor-pointer">Get Enrolled</button>
-          </div>
+            <button type="button" onClick={handleOpenRegister} className="hover:text-white transition-colors cursor-pointer">Get Enrolled</button>
+          </nav>
         </div>
       </footer>
 

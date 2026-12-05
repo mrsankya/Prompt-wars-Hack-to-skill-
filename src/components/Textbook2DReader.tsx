@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   X, 
   BookOpen, 
@@ -28,6 +28,27 @@ export default function Textbook2DReader({ chapter, subject, classLevel, onClose
   const [isBookmarked, setIsBookmarked] = useState<boolean>(false);
   const [selectedAnswer, setSelectedAnswer] = useState<Record<number, number>>({});
   const [quizSubmitted, setQuizSubmitted] = useState<boolean>(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    previousFocusRef.current = document.activeElement as HTMLElement | null;
+    dialogRef.current?.focus();
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onCloseRef.current();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      previousFocusRef.current?.focus();
+    };
+  }, []);
 
   const totalPages = 3;
 
@@ -37,7 +58,7 @@ export default function Textbook2DReader({ chapter, subject, classLevel, onClose
     : ['Fundamental Core Concepts', 'Standard Practical Applications', 'Review Syllabus'];
 
   // A helper to generate educational text based on the topic name
-  const getTopicEducationalContent = (topic: string, index: number) => {
+  const getTopicEducationalContent = (topic: string) => {
     const formulas: Record<string, string> = {
       'force': 'F = m × a (Newton\'s Second Law)',
       'motion': 'v = u + at, s = ut + ½at², v² = u² + 2as',
@@ -114,15 +135,21 @@ export default function Textbook2DReader({ chapter, subject, classLevel, onClose
     setSelectedAnswer(prev => ({ ...prev, [qIdx]: optIdx }));
   };
 
+  const diagramLabelBySubject: Record<SubjectName, string> = {
+    Biology: '2D schematic diagram of a cell illustrating the membrane, cell wall, and nucleus',
+    Physics: '2D schematic diagram showing orbital motion around a central mass',
+    Chemistry: '2D schematic diagram of a water molecule depicting covalent bonds between two hydrogen ions and one oxygen ion',
+    Mathematics: '2D Cartesian coordinate graph plotting the linear equation y = mx + c across X and Y axes',
+  };
+
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-labelledby="reader_modal_title"
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') onClose();
-      }}
-      className="fixed inset-0 z-50 bg-charcoal/80 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 font-sans text-primary"
+      className="fixed inset-0 z-50 bg-charcoal/80 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 font-sans text-primary focus-visible:outline-none"
     >
       <div className="bg-white w-full max-w-5xl h-[90vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden border border-card-border">
         
@@ -132,9 +159,9 @@ export default function Textbook2DReader({ chapter, subject, classLevel, onClose
             <BookOpen className="w-5 h-5 text-secondary animate-pulse" aria-hidden="true" />
             <div>
               <div className="text-[10px] font-bold font-mono text-secondary uppercase tracking-wider">CBSE NCERT 2D DIGITAL TEXTBOOK</div>
-              <h2 id="reader_modal_title" className="text-xs sm:text-sm font-black text-white truncate max-w-[280px] sm:max-w-md">
+              <p id="reader_modal_title" className="text-xs sm:text-sm font-black text-white truncate max-w-[280px] sm:max-w-md">
                 Class {classLevel} • {subject} — Chapter {chapter.number}
-              </h2>
+              </p>
             </div>
           </div>
 
@@ -183,9 +210,9 @@ export default function Textbook2DReader({ chapter, subject, classLevel, onClose
               <div className="space-y-6 animate-fade-in">
                 <div className="text-center py-6 border-b-2 border-dashed border-charcoal/20">
                   <span className="text-xs font-bold text-secondary font-mono tracking-widest uppercase">CHAPTER {chapter.number}</span>
-                  <h1 className="text-2xl sm:text-3xl font-serif font-black text-primary tracking-tight mt-1">
+                  <h2 className="text-2xl sm:text-3xl font-serif font-black text-primary tracking-tight mt-1">
                     {chapter.title}
-                  </h1>
+                  </h2>
                   <p className="text-xs text-charcoal/60 font-serif italic mt-2">
                     Official Course Material mapped under the National Curriculum Framework (NCF)
                   </p>
@@ -205,7 +232,7 @@ export default function Textbook2DReader({ chapter, subject, classLevel, onClose
                     </p>
                     <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-[11px] font-sans text-amber-800 space-y-1">
                       <div className="flex items-center gap-1.5 font-bold">
-                        <AlertCircle className="w-4 h-4 shrink-0" />
+                        <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
                         <span>IMPORTANT BOARD DIRECTIVE:</span>
                       </div>
                       <p className="leading-relaxed">
@@ -215,10 +242,10 @@ export default function Textbook2DReader({ chapter, subject, classLevel, onClose
                   </div>
 
                   <div className="bg-white border border-card-border rounded-xl p-4.5 space-y-3.5 shadow-3xs font-sans">
-                    <h4 className="text-xs font-black uppercase tracking-wider text-primary flex items-center gap-1.5">
-                      <BookMarked className="w-4 h-4 text-secondary" />
+                    <h3 className="text-xs font-black uppercase tracking-wider text-primary flex items-center gap-1.5">
+                      <BookMarked className="w-4 h-4 text-secondary" aria-hidden="true" />
                       <span>Syllabus Topics Included ({topicsList.length})</span>
-                    </h4>
+                    </h3>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
                       {topicsList.map((topic, idx) => (
                         <div key={idx} className="bg-[#fafafc] border border-card-border rounded p-2 flex items-center gap-2">
@@ -232,7 +259,7 @@ export default function Textbook2DReader({ chapter, subject, classLevel, onClose
 
                     <div className="bg-primary/5 border border-primary/10 rounded-lg p-3 text-[11px] text-primary mt-4">
                       <div className="font-bold flex items-center gap-1">
-                        <Award className="w-3.5 h-3.5 text-secondary" />
+                        <Award className="w-3.5 h-3.5 text-secondary" aria-hidden="true" />
                         <span>Core Learning Goals:</span>
                       </div>
                       <ul className="list-disc pl-4 mt-1.5 space-y-1 text-charcoal/70">
@@ -259,7 +286,7 @@ export default function Textbook2DReader({ chapter, subject, classLevel, onClose
                   {/* Explanations Accordion */}
                   <div className="lg:col-span-7 space-y-4">
                     {topicsList.slice(0, 3).map((topic, idx) => {
-                      const analysis = getTopicEducationalContent(topic, idx);
+                      const analysis = getTopicEducationalContent(topic);
                       return (
                         <div key={idx} className="bg-white border border-card-border rounded-xl p-4 shadow-3xs font-sans space-y-2">
                           <div className="flex items-center gap-2 border-b border-card-border pb-1.5">
@@ -285,7 +312,7 @@ export default function Textbook2DReader({ chapter, subject, classLevel, onClose
                           )}
 
                           <div className="bg-emerald-50 border border-emerald-150 rounded p-2 text-[10px] text-emerald-800 flex items-center gap-1.5">
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
                             <span><strong>Exam Tip:</strong> {analysis.fact}</span>
                           </div>
                         </div>
@@ -300,15 +327,19 @@ export default function Textbook2DReader({ chapter, subject, classLevel, onClose
                         2D FIG. {chapter.number}.1
                       </div>
 
-                      <h4 className="text-xs font-black text-primary uppercase tracking-wider mt-1">Syllabus 2D Concept Blueprint</h4>
+                      <h3 className="text-xs font-black text-primary uppercase tracking-wider mt-1">Syllabus 2D Concept Blueprint</h3>
                       
                       {/* Interactive CSS Concept Drawing */}
-                      <div className="h-44 bg-surface-container rounded-lg border border-card-border flex flex-col items-center justify-center relative overflow-hidden group">
-                        <div className="absolute inset-0 bg-[radial-gradient(#fe6a34_0.2px,transparent_0.2px)] [background-size:10px_10px] opacity-10" />
+                      <div
+                        role="img"
+                        aria-label={diagramLabelBySubject[subject]}
+                        className="h-44 bg-surface-container rounded-lg border border-card-border flex flex-col items-center justify-center relative overflow-hidden group"
+                      >
+                        <div className="absolute inset-0 bg-[radial-gradient(#fe6a34_0.2px,transparent_0.2px)] [background-size:10px_10px] opacity-10" aria-hidden="true" />
                         
                         {/* Render SVG concept based on subject */}
                         {subject === 'Biology' && (
-                          <div className="relative flex items-center justify-center w-full h-full animate-pulse" style={{ animationDuration: '4s' }}>
+                          <div aria-hidden="true" className="relative flex items-center justify-center w-full h-full animate-pulse" style={{ animationDuration: '4s' }}>
                             <div className="w-20 h-20 rounded-full bg-emerald-100 border-2 border-emerald-500 flex items-center justify-center relative shadow-xs">
                               <div className="w-10 h-10 rounded-full bg-emerald-200 border border-dashed border-emerald-600 flex items-center justify-center">
                                 <div className="w-4 h-4 rounded-full bg-emerald-700 shadow-sm" />
@@ -321,7 +352,7 @@ export default function Textbook2DReader({ chapter, subject, classLevel, onClose
                         )}
 
                         {subject === 'Physics' && (
-                          <div className="relative flex flex-col items-center justify-center w-full h-full">
+                          <div aria-hidden="true" className="relative flex flex-col items-center justify-center w-full h-full">
                             <div className="w-32 h-1 bg-charcoal/40 relative">
                               <div className="w-12 h-12 rounded-full border-2 border-dashed border-primary absolute top-[-22px] left-10 animate-spin" style={{ animationDuration: '6s' }} />
                               <div className="w-3 h-3 rounded-full bg-secondary absolute top-[-5px] left-14" />
@@ -332,7 +363,7 @@ export default function Textbook2DReader({ chapter, subject, classLevel, onClose
                         )}
 
                         {subject === 'Chemistry' && (
-                          <div className="relative flex items-center justify-center w-full h-full">
+                          <div aria-hidden="true" className="relative flex items-center justify-center w-full h-full">
                             <div className="flex gap-2">
                               <div className="w-10 h-10 rounded-full bg-blue-100 border border-blue-500 flex items-center justify-center font-bold text-xs text-blue-700 shadow-xs">H⁺</div>
                               <div className="w-12 h-12 rounded-full bg-red-100 border border-red-500 flex items-center justify-center font-bold text-xs text-red-700 shadow-xs">O²⁻</div>
@@ -343,7 +374,7 @@ export default function Textbook2DReader({ chapter, subject, classLevel, onClose
                         )}
 
                         {subject === 'Mathematics' && (
-                          <div className="relative flex items-center justify-center w-full h-full">
+                          <div aria-hidden="true" className="relative flex items-center justify-center w-full h-full">
                             <div className="w-24 h-24 border-b-2 border-l-2 border-charcoal/40 relative">
                               <div className="w-20 h-0.5 bg-secondary absolute bottom-5 left-0 rotate-[-45deg] origin-bottom-left" />
                               <span className="absolute bottom-12 left-12 text-[10px] font-bold text-secondary">y = mx + c</span>
@@ -361,7 +392,7 @@ export default function Textbook2DReader({ chapter, subject, classLevel, onClose
 
                     <div className="bg-[#FAF8F5] border border-card-border rounded-xl p-4 text-[11px] leading-relaxed text-charcoal/70">
                       <div className="font-bold text-primary mb-1 flex items-center gap-1.5">
-                        <HelpCircle className="w-3.5 h-3.5 text-secondary" />
+                        <HelpCircle className="w-3.5 h-3.5 text-secondary" aria-hidden="true" />
                         <span>Interactive Suggestion:</span>
                       </div>
                       <p>
@@ -384,7 +415,7 @@ export default function Textbook2DReader({ chapter, subject, classLevel, onClose
 
                 <div className="bg-white border border-card-border rounded-xl p-5 shadow-3xs space-y-6">
                   <div className="flex items-center gap-2 text-xs font-bold text-primary bg-primary/5 p-3 rounded-lg border border-primary/10">
-                    <HelpCircle className="w-5 h-5 text-secondary shrink-0" />
+                    <HelpCircle className="w-5 h-5 text-secondary shrink-0" aria-hidden="true" />
                     <span>Test your understanding against official NCERT study questions. Correct answers earn study credentials!</span>
                   </div>
 
@@ -418,29 +449,41 @@ export default function Textbook2DReader({ chapter, subject, classLevel, onClose
                             return (
                               <button
                                 key={oIdx}
+                                type="button"
+                                aria-pressed={isSelected}
                                 onClick={() => handleSelectOption(qIdx, oIdx)}
                                 className={`text-left p-3.5 border rounded-lg text-xs transition-all flex items-center justify-between cursor-pointer ${btnStyle}`}
                                 id={`quiz_opt_${q.id}_${oIdx}`}
                               >
                                 <span>{opt}</span>
-                                {quizSubmitted && isCorrect && <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 ml-2" />}
+                                {quizSubmitted && isCorrect && (
+                                  <span className="inline-flex items-center gap-1 shrink-0 ml-2">
+                                    <CheckCircle2 className="w-4 h-4 text-emerald-600" aria-hidden="true" />
+                                    <span className="sr-only">Correct answer</span>
+                                  </span>
+                                )}
+                                {quizSubmitted && isSelected && !isCorrect && (
+                                  <span className="sr-only">Incorrect selection</span>
+                                )}
                               </button>
                             );
                           })}
                         </div>
 
-                        {quizSubmitted && selectedAnswer[qIdx] !== undefined && (
-                          <div className={`p-3 rounded-lg text-[11px] leading-relaxed font-sans ${selectedAnswer[qIdx] === q.correct ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-800'}`}>
-                            <strong>{selectedAnswer[qIdx] === q.correct ? '✓ Correct! ' : '✗ Incorrect. '}</strong>
-                            {q.explanation}
-                          </div>
-                        )}
+                        <div aria-live="polite">
+                          {quizSubmitted && selectedAnswer[qIdx] !== undefined && (
+                            <div className={`p-3 rounded-lg text-[11px] leading-relaxed font-sans ${selectedAnswer[qIdx] === q.correct ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-800'}`}>
+                              <strong>{selectedAnswer[qIdx] === q.correct ? '✓ Correct! ' : '✗ Incorrect. '}</strong>
+                              {q.explanation}
+                            </div>
+                          )}
+                        </div>
                       </div>
                     ))}
                   </div>
 
                   <div className="border-t border-card-border pt-4 flex justify-between items-center">
-                    <div className="text-[11px] text-charcoal/50 font-mono">
+                    <div role="status" aria-live="polite" className="text-[11px] text-charcoal/50 font-mono">
                       {quizSubmitted 
                         ? `Finished: ${Object.keys(selectedAnswer).filter(k => selectedAnswer[parseInt(k)] === quizQuestions[parseInt(k)].correct).length} / ${quizQuestions.length} Correct`
                         : 'Select options for both questions above'
@@ -449,6 +492,7 @@ export default function Textbook2DReader({ chapter, subject, classLevel, onClose
 
                     {!quizSubmitted ? (
                       <button
+                        type="button"
                         onClick={() => setQuizSubmitted(true)}
                         disabled={Object.keys(selectedAnswer).length < quizQuestions.length}
                         className="bg-primary hover:bg-primary-light text-white text-xs font-bold px-4 py-2 rounded-lg transition-all disabled:opacity-40 cursor-pointer"
@@ -457,6 +501,7 @@ export default function Textbook2DReader({ chapter, subject, classLevel, onClose
                       </button>
                     ) : (
                       <button
+                        type="button"
                         onClick={() => {
                           setSelectedAnswer({});
                           setQuizSubmitted(false);
@@ -476,27 +521,29 @@ export default function Textbook2DReader({ chapter, subject, classLevel, onClose
           {/* PAGE FOOTER NAVIGATION */}
           <div className="border-t border-charcoal/15 pt-4 mt-6 flex justify-between items-center text-xs text-charcoal/60 font-semibold max-w-4xl mx-auto w-full">
             <button
+              type="button"
               onClick={handlePagePrev}
               disabled={currentPage === 1}
               className="flex items-center gap-1.5 px-3 py-2 border border-charcoal/15 bg-white rounded-lg hover:bg-surface-container disabled:opacity-30 transition-all cursor-pointer"
               id="btn_prev_textbook_page"
             >
-              <ChevronLeft className="w-4 h-4" />
+              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
               <span>Previous Page</span>
             </button>
 
-            <span className="font-mono text-[11px] font-bold">
+            <span aria-live="polite" className="font-mono text-[11px] font-bold">
               Page {currentPage} of {totalPages}
             </span>
 
             <button
+              type="button"
               onClick={handlePageNext}
               disabled={currentPage === totalPages}
               className="flex items-center gap-1.5 px-3 py-2 border border-charcoal/15 bg-white rounded-lg hover:bg-surface-container disabled:opacity-30 transition-all cursor-pointer"
               id="btn_next_textbook_page"
             >
               <span>Next Page</span>
-              <ChevronRight className="w-4 h-4" />
+              <ChevronRight className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
 

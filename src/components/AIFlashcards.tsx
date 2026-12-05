@@ -1,23 +1,28 @@
-import React, { useState } from 'react';
-import { 
-  Sparkles, 
-  RotateCw, 
-  ChevronLeft, 
-  ChevronRight, 
-  CheckCircle2, 
-  Clock, 
-  Volume2, 
-  BookOpen, 
-  Layers, 
+import { useState } from 'react';
+import {
+  Sparkles,
+  RotateCw,
+  ChevronLeft,
+  ChevronRight,
+  CheckCircle2,
   Brain,
-  Lightbulb,
-  Award,
-  RefreshCcw,
-  Zap,
-  Check
+  Lightbulb
 } from 'lucide-react';
 import { ClassLevel, SubjectName } from '../types';
+import { fetchWithTimeout } from '../utils/fetchWithTimeout';
 import VoiceAssistant from './VoiceAssistant';
+
+interface GeneratedFlashcardPayload {
+  id?: string;
+  chapterTitle?: string;
+  concept?: string;
+  category?: string;
+  frontQuestion: string;
+  backAnswer: string;
+  formulaOrEquation?: string;
+  memoryTrick?: string;
+  examTip?: string;
+}
 
 export interface Flashcard {
   id: string;
@@ -153,6 +158,7 @@ export default function AIFlashcards({
   const [isFlipped, setIsFlipped] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [customTopic, setCustomTopic] = useState('');
+  const [statusAnnouncement, setStatusAnnouncement] = useState('');
 
   // Filter cards by active subject and grade
   const subjectCards = cards.filter(
@@ -185,8 +191,9 @@ export default function AIFlashcards({
 
   const handleGenerateDeck = async () => {
     setIsGenerating(true);
+    setStatusAnnouncement('Generating AI flashcard deck...');
     try {
-      const response = await fetch('/api/flashcards/generate', {
+      const response = await fetchWithTimeout('/api/flashcards/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -198,8 +205,8 @@ export default function AIFlashcards({
       });
 
       if (response.ok) {
-        const data = await response.json();
-        const generated: Flashcard[] = (data.flashcards || []).map((c: any, idx: number) => ({
+        const data: { flashcards?: GeneratedFlashcardPayload[] } = await response.json();
+        const generated: Flashcard[] = (data.flashcards || []).map((c, idx) => ({
           id: c.id || `fc_ai_${Date.now()}_${idx}`,
           subject: selectedSubject,
           classLevel: classLevel,
@@ -219,10 +226,16 @@ export default function AIFlashcards({
           localStorage.setItem('learnflow_flashcards', JSON.stringify(updated));
           setCurrentIndex(0);
           setIsFlipped(false);
+          setStatusAnnouncement(`Generated ${generated.length} new flashcards.`);
+        } else {
+          setStatusAnnouncement('');
         }
+      } else {
+        setStatusAnnouncement('Unable to generate flashcards. Please try again.');
       }
     } catch (e) {
       console.error("Flashcard deck generation failed", e);
+      setStatusAnnouncement('Flashcard deck generation failed.');
     } finally {
       setIsGenerating(false);
     }
@@ -230,6 +243,17 @@ export default function AIFlashcards({
 
   return (
     <div className="max-w-4xl mx-auto space-y-8 animate-fade-in">
+      {/* Persistent Screen Reader Status Announcer */}
+      <div className="sr-only" role="status" aria-live="polite">
+        {isGenerating
+          ? 'Generating AI flashcard deck...'
+          : statusAnnouncement
+            ? statusAnnouncement
+            : currentCard
+              ? `Card ${currentIndex + 1} of ${subjectCards.length}: ${currentCard.concept}. ${isFlipped ? 'Showing answer.' : 'Showing question.'}`
+              : `No flashcards available for Class ${classLevel} ${selectedSubject}.`}
+      </div>
+
       {/* Top Header & Deck Info */}
       <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-6 backdrop-blur-xl space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -249,14 +273,16 @@ export default function AIFlashcards({
           </div>
 
           <button
+            type="button"
             onClick={handleGenerateDeck}
             disabled={isGenerating}
+            aria-busy={isGenerating}
             className="px-5 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-semibold rounded-2xl text-xs shadow-lg shadow-purple-600/30 transition-all flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-50 cursor-pointer"
           >
             {isGenerating ? (
-              <RotateCw className="w-4 h-4 animate-spin" />
+              <RotateCw className="w-4 h-4 animate-spin" aria-hidden="true" />
             ) : (
-              <Sparkles className="w-4 h-4" />
+              <Sparkles className="w-4 h-4" aria-hidden="true" />
             )}
             <span>Generate AI Deck</span>
           </button>
@@ -274,16 +300,41 @@ export default function AIFlashcards({
 
       {/* Interactive 3D Flip Card */}
       {currentCard ? (
-        <div className="perspective-1000 min-h-[380px] sm:min-h-[420px] flex flex-col justify-between">
+        <div className="perspective-1000 min-h-[380px] sm:min-h-[420px] flex flex-col justify-between space-y-3">
+          {/* Sibling Audio & Side Toolbar (kept outside flip button to avoid nested interactive controls) */}
+          <div className="flex items-center justify-between px-2">
+            <div className="flex items-center gap-2">
+              <span className="p-2 bg-slate-900 border border-slate-800 text-indigo-400 rounded-xl">
+                <Brain className="w-4 h-4" aria-hidden="true" />
+              </span>
+              <div>
+                <p className="text-xs font-bold text-white">{currentCard.chapterTitle}</p>
+                <p className="text-[11px] text-indigo-400 font-mono">{currentCard.category}</p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <VoiceAssistant textToSpeak={isFlipped ? currentCard.backAnswer : currentCard.frontQuestion} />
+              <span className="px-3 py-1 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-300 border border-slate-700 flex items-center gap-1">
+                <RotateCw className="w-3 h-3" aria-hidden="true" />
+                {isFlipped ? 'Answer (Back)' : 'Question (Front)'}
+              </span>
+            </div>
+          </div>
+
           <div
             role="button"
             tabIndex={0}
             aria-pressed={isFlipped}
             aria-label={`Flashcard: ${currentCard.concept}. ${isFlipped ? 'Showing answer. Press Enter or Space to flip to question.' : 'Showing question. Press Enter or Space to reveal answer.'}`}
-            onClick={() => setIsFlipped(!isFlipped)}
+            onClick={() => {
+              setStatusAnnouncement('');
+              setIsFlipped(!isFlipped);
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
+                setStatusAnnouncement('');
                 setIsFlipped(!isFlipped);
               }
             }}
@@ -292,28 +343,7 @@ export default function AIFlashcards({
             } rounded-3xl p-6 sm:p-10 shadow-2xl backdrop-blur-xl cursor-pointer transition-all duration-500 relative flex flex-col justify-between overflow-hidden group`}
           >
             {/* Ambient Background Glow */}
-            <div className={`absolute -top-24 -right-24 w-56 h-56 ${isFlipped ? 'bg-purple-500/10' : 'bg-indigo-500/10'} rounded-full blur-3xl transition-all duration-500`}></div>
-
-            {/* Top Card Bar */}
-            <div className="flex items-center justify-between relative z-10">
-              <div className="flex items-center gap-2">
-                <span className="p-2 bg-slate-800 border border-slate-700 text-indigo-400 rounded-xl">
-                  <Brain className="w-4 h-4" aria-hidden="true" />
-                </span>
-                <div>
-                  <h3 className="text-xs font-bold text-white">{currentCard.chapterTitle}</h3>
-                  <p className="text-[11px] text-indigo-400 font-mono">{currentCard.category}</p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-                <VoiceAssistant textToSpeak={isFlipped ? currentCard.backAnswer : currentCard.frontQuestion} />
-                <span className="px-3 py-1 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-300 border border-slate-700 flex items-center gap-1">
-                  <RotateCw className="w-3 h-3" />
-                  {isFlipped ? 'Answer (Back)' : 'Question (Front)'}
-                </span>
-              </div>
-            </div>
+            <div aria-hidden="true" className={`absolute -top-24 -right-24 w-56 h-56 ${isFlipped ? 'bg-purple-500/10' : 'bg-indigo-500/10'} rounded-full blur-3xl transition-all duration-500`}></div>
 
             {/* Middle Card Content */}
             <div className="my-auto py-6 relative z-10">
@@ -327,7 +357,7 @@ export default function AIFlashcards({
                     {currentCard.frontQuestion}
                   </h3>
                   <p className="text-xs text-slate-400 flex items-center justify-center gap-1">
-                    <Sparkles className="w-3.5 h-3.5 text-purple-400" />
+                    <Sparkles className="w-3.5 h-3.5 text-purple-400" aria-hidden="true" />
                     Click anywhere on card to reveal answer
                   </p>
                 </div>
@@ -351,7 +381,7 @@ export default function AIFlashcards({
 
                   {currentCard.memoryTrick && (
                     <div className="p-3 bg-indigo-950/40 border border-indigo-500/30 rounded-2xl text-indigo-200 text-xs flex items-start gap-2">
-                      <Lightbulb className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      <Lightbulb className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
                       <div>
                         <strong className="text-indigo-300 font-semibold">Memory Mnemonic:</strong> {currentCard.memoryTrick}
                       </div>
@@ -369,7 +399,7 @@ export default function AIFlashcards({
 
               <span className="text-xs text-purple-400 font-semibold group-hover:underline flex items-center gap-1">
                 Flip to {isFlipped ? 'Question' : 'Answer'}
-                <RotateCw className="w-3.5 h-3.5" />
+                <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
               </span>
             </div>
           </div>
@@ -377,43 +407,57 @@ export default function AIFlashcards({
           {/* Navigation & Spaced Repetition Controls */}
           <div className="flex items-center justify-between gap-4 mt-6">
             <button
-              onClick={handlePrev}
+              type="button"
+              onClick={() => {
+                setStatusAnnouncement('');
+                handlePrev();
+              }}
               className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white rounded-2xl border border-slate-800 text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer shadow-sm"
             >
-              <ChevronLeft className="w-4 h-4" />
+              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
               <span>Previous</span>
             </button>
 
             <div className="flex items-center gap-3">
               <button
-                onClick={() => handleMastered(currentCard.id)}
+                type="button"
+                aria-pressed={!!currentCard.mastered}
+                onClick={() => {
+                  setStatusAnnouncement('');
+                  handleMastered(currentCard.id);
+                }}
                 className={`px-5 py-2.5 rounded-2xl text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer shadow-md ${
                   currentCard.mastered
                     ? 'bg-emerald-600 text-white shadow-emerald-600/30'
                     : 'bg-slate-800 hover:bg-emerald-950/60 text-slate-300 hover:text-emerald-300 border border-slate-700'
                 }`}
               >
-                <CheckCircle2 className="w-4 h-4" />
+                <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
                 <span>{currentCard.mastered ? 'Mastered!' : 'Mark Got It'}</span>
               </button>
 
               {onAskAI && (
                 <button
+                  type="button"
                   onClick={() => onAskAI(`Can you explain "${currentCard.concept}" from ${currentCard.chapterTitle} in simple terms with examples?`)}
                   className="px-4 py-2.5 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 rounded-2xl text-xs font-semibold border border-indigo-500/30 transition-all flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Sparkles className="w-4 h-4" />
+                  <Sparkles className="w-4 h-4" aria-hidden="true" />
                   <span>Ask AI Tutor</span>
                 </button>
               )}
             </div>
 
             <button
-              onClick={handleNext}
+              type="button"
+              onClick={() => {
+                setStatusAnnouncement('');
+                handleNext();
+              }}
               className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white rounded-2xl border border-slate-800 text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer shadow-sm"
             >
               <span>Next</span>
-              <ChevronRight className="w-4 h-4" />
+              <ChevronRight className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
         </div>

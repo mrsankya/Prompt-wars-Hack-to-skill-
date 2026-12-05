@@ -1,10 +1,21 @@
 import crypto from "crypto";
+import path from "path";
 import type { Request, Response, NextFunction } from "express";
 
 const EPHEMERAL_SECRET = crypto.randomBytes(32).toString("hex");
+const REVOKED_JTIS = new Map<string, number>();
 
 function getSigningSecret(): string {
   return process.env.ADMIN_SESSION_SECRET || EPHEMERAL_SECRET;
+}
+
+function pruneRevokedTokens() {
+  const now = Date.now();
+  for (const [jti, exp] of REVOKED_JTIS.entries()) {
+    if (exp <= now) {
+      REVOKED_JTIS.delete(jti);
+    }
+  }
 }
 
 export function isSafeHttpUrl(raw: unknown): raw is string {
@@ -22,14 +33,55 @@ export function isSafeYouTubeCaptionUrl(raw: unknown): raw is string {
   try {
     const parsed = new URL(raw.trim());
     if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password) return false;
+    if (parsed.port && parsed.port !== "443") return false;
     const host = parsed.hostname.toLowerCase();
-    return (
+    const isAllowedHost =
       host === "youtube.com" ||
       host.endsWith(".youtube.com") ||
-      host.endsWith(".googlevideo.com")
-    );
+      host.endsWith(".googlevideo.com");
+    if (!isAllowedHost) return false;
+    if (host.includes("youtube.com") && !parsed.pathname.startsWith("/api/timedtext")) {
+      return false;
+    }
+    return true;
   } catch {
     return false;
+  }
+}
+
+export function isSafeYouTubeThumbnailUrl(raw: unknown): raw is string {
+  if (typeof raw !== "string" || !raw.trim()) return false;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password || (parsed.port && parsed.port !== "443")) return false;
+    const host = parsed.hostname.toLowerCase();
+    return host === "i.ytimg.com" || host === "img.youtube.com";
+  } catch {
+    return false;
+  }
+}
+
+export function sanitizeFilename(raw: unknown): string {
+  const str = typeof raw === "string" ? raw : "document";
+  const base = path.basename(str).replace(/[^\w.\- ()]/g, "_").trim();
+  return (base || "document").slice(0, 180);
+}
+
+export function stripDangerousKeys(obj: unknown): void {
+  if (!obj || typeof obj !== "object") return;
+  if (Array.isArray(obj)) {
+    obj.forEach(stripDangerousKeys);
+    return;
+  }
+  const record = obj as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (key === "__proto__" || key === "constructor" || key === "prototype") {
+      delete record[key];
+    } else {
+      stripDangerousKeys(record[key]);
+    }
   }
 }
 
@@ -69,6 +121,47 @@ const ALLOWED_ATTACHMENT_MIMES = new Set([
   "image/webp",
 ]);
 
+function hasBytesPrefix(buf: Buffer, prefix: number[]): boolean {
+  return buf.length >= prefix.length && prefix.every((b, idx) => buf[idx] === b);
+}
+
+export function matchesMimeMagicBytes(mimeType: string, buf: Buffer): boolean {
+  switch (mimeType) {
+    case "application/pdf":
+      return hasBytesPrefix(buf, [0x25, 0x50, 0x44, 0x46]); // %PDF
+    case "image/png":
+      return hasBytesPrefix(buf, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    case "image/jpeg":
+    case "image/jpg":
+      return hasBytesPrefix(buf, [0xff, 0xd8, 0xff]);
+    case "image/webp":
+      return (
+        buf.length >= 12 &&
+        hasBytesPrefix(buf, [0x52, 0x49, 0x46, 0x46]) &&
+        buf.subarray(8, 12).toString("ascii") === "WEBP"
+      );
+    default:
+      return false;
+  }
+}
+
+export function validatePdfBase64(raw: unknown): { valid: boolean; error?: string; value?: string } {
+  if (raw === undefined || raw === null || raw === "") return { valid: true, value: "" };
+  if (typeof raw !== "string") return { valid: false, error: "Invalid PDF base64 payload." };
+  const cleaned = raw.trim();
+  if (cleaned.length > 16 * 1024 * 1024) {
+    return { valid: false, error: "Encoded PDF exceeds maximum allowed size." };
+  }
+  if (!/^[A-Za-z0-9+/=\r\n]+$/.test(cleaned)) {
+    return { valid: false, error: "Invalid base64 encoding for PDF payload." };
+  }
+  const head = Buffer.from(cleaned.slice(0, 32), "base64");
+  if (!matchesMimeMagicBytes("application/pdf", head)) {
+    return { valid: false, error: "Invalid PDF file signature in payload." };
+  }
+  return { valid: true, value: cleaned };
+}
+
 export function validateAttachedFile(raw: unknown): {
   valid: boolean;
   error?: string;
@@ -79,7 +172,7 @@ export function validateAttachedFile(raw: unknown): {
     return { valid: false, error: "Invalid attachment payload." };
   }
   const obj = raw as Record<string, unknown>;
-  const name = sanitizeString(obj.name, 255);
+  const name = sanitizeFilename(obj.name || "attachment");
   const mimeType = sanitizeString(obj.mimeType, 100).toLowerCase();
   const base64 = typeof obj.base64 === "string" ? obj.base64.trim() : "";
 
@@ -93,6 +186,19 @@ export function validateAttachedFile(raw: unknown): {
   // ~10MB decoded max (~14MB base64)
   if (base64.length > 14 * 1024 * 1024) {
     return { valid: false, error: "Attached file exceeds the 10MB limit." };
+  }
+
+  if (base64.length > 0) {
+    if (!/^[A-Za-z0-9+/=\r\n]+$/.test(base64)) {
+      return { valid: false, error: "Invalid base64 attachment encoding." };
+    }
+    const headerBuf = Buffer.from(base64.slice(0, 64), "base64");
+    if (!matchesMimeMagicBytes(mimeType, headerBuf)) {
+      return {
+        valid: false,
+        error: "Attachment file content does not match its declared MIME type.",
+      };
+    }
   }
 
   return {
@@ -313,25 +419,42 @@ export function validateModel3DPayload(raw: unknown): {
   };
 }
 
+/**
+ * Constant-time string comparison using keyed HMAC-SHA256 digests so
+ * neither string content nor length leaks via timing side channels.
+ */
 export function timingSafeEqualStrings(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, "utf8");
-  const bufB = Buffer.from(b, "utf8");
-  if (bufA.length !== bufB.length) {
-    // Compare against bufA to keep constant work before returning false
-    crypto.timingSafeEqual(bufA, bufA);
-    return false;
-  }
-  return crypto.timingSafeEqual(bufA, bufB);
+  const ephemeralKey = crypto.randomBytes(32);
+  const digestA = crypto.createHmac("sha256", ephemeralKey).update(a, "utf8").digest();
+  const digestB = crypto.createHmac("sha256", ephemeralKey).update(b, "utf8").digest();
+  return crypto.timingSafeEqual(digestA, digestB);
 }
 
 export function issueAdminToken(): string {
-  const exp = Date.now() + 1000 * 60 * 60 * 8; // 8 hours
-  const payload = Buffer.from(JSON.stringify({ role: "admin", exp })).toString("base64url");
+  pruneRevokedTokens();
+  const exp = Date.now() + 1000 * 60 * 60 * 2; // 2 hours
+  const jti = crypto.randomBytes(16).toString("hex");
+  const payload = Buffer.from(JSON.stringify({ role: "admin", exp, jti })).toString("base64url");
   const sig = crypto
     .createHmac("sha256", getSigningSecret())
     .update(payload)
     .digest("base64url");
   return `${payload}.${sig}`;
+}
+
+export function revokeAdminToken(token: string): void {
+  pruneRevokedTokens();
+  if (!token || typeof token !== "string") return;
+  const parts = token.split(".");
+  if (parts.length !== 2) return;
+  try {
+    const decoded = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8"));
+    if (typeof decoded?.jti === "string" && typeof decoded?.exp === "number") {
+      REVOKED_JTIS.set(decoded.jti, decoded.exp);
+    }
+  } catch {
+    // Ignore malformed token on logout
+  }
 }
 
 export function verifyAdminToken(token: string): boolean {
@@ -347,15 +470,25 @@ export function verifyAdminToken(token: string): boolean {
 
   try {
     const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
-    return decoded?.role === "admin" && typeof decoded?.exp === "number" && decoded.exp > Date.now();
+    if (decoded?.role !== "admin" || typeof decoded?.exp !== "number" || decoded.exp <= Date.now()) {
+      return false;
+    }
+    if (typeof decoded?.jti === "string" && REVOKED_JTIS.has(decoded.jti)) {
+      return false;
+    }
+    return true;
   } catch {
     return false;
   }
 }
 
-export function requireAdminAuth(req: Request, res: Response, next: NextFunction) {
+export function extractBearerToken(req: Request): string {
   const authHeader = req.headers.authorization || "";
-  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  return authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+}
+
+export function requireAdminAuth(req: Request, res: Response, next: NextFunction) {
+  const token = extractBearerToken(req);
   if (!verifyAdminToken(token)) {
     return res.status(401).json({ error: "Admin authentication required." });
   }

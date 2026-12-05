@@ -1,22 +1,16 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { 
-  RotateCw, 
-  Maximize2, 
-  ZoomIn, 
-  ZoomOut, 
-  CheckCircle2, 
-  Award, 
-  Camera, 
-  Layers, 
-  Sliders, 
-  Eye, 
-  Download, 
-  Sparkles, 
-  Volume2, 
-  X,
-  Crosshair,
-  RefreshCcw,
-  Zap
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  RotateCw,
+  ZoomIn,
+  ZoomOut,
+  CheckCircle2,
+  Award,
+  Camera,
+  Layers,
+  Eye,
+  Download,
+  Sparkles,
+  X
 } from 'lucide-react';
 import VoiceAssistant from './VoiceAssistant';
 
@@ -51,18 +45,24 @@ export default function Interactive3DViewer({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  
+  const cameraStreamRef = useRef<MediaStream | null>(null);
+  const rotationRef = useRef({ x: 0.5, y: 0.6 });
+  const dragStartRef = useRef({ x: 0, y: 0 });
+
   // 3D Canvas Transform States
-  const [rotation, setRotation] = useState({ x: 0.5, y: 0.6 });
   const [zoom, setZoom] = useState(1.1);
   const [isDragging, setIsDragging] = useState(false);
-  const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
   const [selectedNode, setSelectedNode] = useState<string | null>(nodes[0] || null);
-  const [autoRotate, setAutoRotate] = useState(true);
+  const [autoRotate, setAutoRotate] = useState(() => {
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      return !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    }
+    return true;
+  });
 
   // Phase 3 WebXR & AR States
   const [isCameraAR, setIsCameraAR] = useState(false);
-  const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
+  const [cameraError, setCameraError] = useState<string | null>(null);
   const [explosionFactor, setExplosionFactor] = useState(1.0); // 1.0 = Normal, 2.5 = Full Exploded View
   const [isWireframe, setIsWireframe] = useState(false);
   const [activeHotspot, setActiveHotspot] = useState<{ name: string; description: string; color: string } | null>(null);
@@ -109,52 +109,62 @@ export default function Interactive3DViewer({
     }
   }, [nodes, category]);
 
-  // WebXR / Real Camera Stream Toggle
+  // WebXR / Real Camera Stream Toggle (with MediaStream leak prevention)
   useEffect(() => {
+    let cancelled = false;
+
+    const stopCurrentStream = () => {
+      if (cameraStreamRef.current) {
+        cameraStreamRef.current.getTracks().forEach((track) => track.stop());
+        cameraStreamRef.current = null;
+      }
+      if (videoRef.current) {
+        videoRef.current.srcObject = null;
+      }
+    };
+
     if (isCameraAR) {
-      navigator.mediaDevices?.getUserMedia({ video: { facingMode: 'environment' } })
+      setCameraError(null);
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setCameraError('Camera access is not supported in this browser for AR view.');
+        setIsCameraAR(false);
+        return () => {
+          cancelled = true;
+          stopCurrentStream();
+        };
+      }
+
+      navigator.mediaDevices
+        .getUserMedia({ video: { facingMode: 'environment' } })
         .then((stream) => {
-          setCameraStream(stream);
+          if (cancelled) {
+            stream.getTracks().forEach((track) => track.stop());
+            return;
+          }
+          stopCurrentStream();
+          cameraStreamRef.current = stream;
           if (videoRef.current) {
             videoRef.current.srcObject = stream;
           }
         })
         .catch((err) => {
+          if (cancelled) return;
           console.error("Camera access failed:", err);
-          alert("Could not access camera for AR view. Please check permissions.");
+          setCameraError('Could not access camera for AR view. Please check browser camera permissions.');
           setIsCameraAR(false);
         });
     } else {
-      if (cameraStream) {
-        cameraStream.getTracks().forEach(track => track.stop());
-        setCameraStream(null);
-      }
+      stopCurrentStream();
     }
+
     return () => {
-      if (cameraStream) {
-        cameraStream.getTracks().forEach(track => track.stop());
-      }
+      cancelled = true;
+      stopCurrentStream();
     };
   }, [isCameraAR]);
 
-  // RequestAnimationFrame for auto rotation
-  useEffect(() => {
-    if (!autoRotate || isDragging) return;
-
-    let animId: number;
-    const tick = () => {
-      setRotation((prev) => ({
-        x: prev.x + 0.003,
-        y: prev.y + 0.002,
-      }));
-      animId = requestAnimationFrame(tick);
-    };
-    animId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(animId);
-  }, [autoRotate, isDragging]);
-
-  // Canvas 3D Rendering Engine
-  useEffect(() => {
+  // Canvas 3D Rendering Function (reads rotationRef directly to avoid 60fps React re-renders)
+  const drawScene = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -205,10 +215,11 @@ export default function Interactive3DViewer({
     ctx.fillText('3D CORE', centerX, centerY + 4);
 
     // 3D Perspective Projection with Exploded View Offset
-    const sinX = Math.sin(rotation.x);
-    const cosX = Math.cos(rotation.x);
-    const sinY = Math.sin(rotation.y);
-    const cosY = Math.cos(rotation.y);
+    const { x: rotX, y: rotY } = rotationRef.current;
+    const sinX = Math.sin(rotX);
+    const cosX = Math.cos(rotX);
+    const sinY = Math.sin(rotY);
+    const cosY = Math.cos(rotY);
 
     interface ProjectedPoint {
       name: string;
@@ -227,17 +238,17 @@ export default function Interactive3DViewer({
       const exZ = p.z * explosionFactor;
 
       // Rotate around Y axis
-      let x1 = exX * cosY - exZ * sinY;
-      let z1 = exX * sinY + exZ * cosY;
+      const x1 = exX * cosY - exZ * sinY;
+      const z1 = exX * sinY + exZ * cosY;
 
       // Rotate around X axis
-      let y2 = exY * cosX - z1 * sinX;
-      let z2 = exY * sinX + z1 * cosX;
+      const y2 = exY * cosX - z1 * sinX;
+      const z2 = exY * sinX + z1 * cosX;
 
       // 3D perspective projection
       const distance = 300;
       const perspectiveScale = distance / (distance - z2);
-      
+
       const projX = centerX + x1 * zoom * perspectiveScale;
       const projY = centerY + y2 * zoom * perspectiveScale;
 
@@ -296,7 +307,7 @@ export default function Interactive3DViewer({
       ctx.font = isSelected ? 'bold 12px var(--font-sans)' : '600 11px var(--font-sans)';
       ctx.fillStyle = isSelected ? '#001736' : '#1e293b';
       ctx.textAlign = p.projX > centerX ? 'left' : 'right';
-      
+
       const textX = p.projX > centerX ? p.projX + p.radius + 8 : p.projX - p.radius - 8;
       const textY = p.projY + 4;
 
@@ -316,26 +327,50 @@ export default function Interactive3DViewer({
       ctx.fillStyle = isCameraAR ? '#ffffff' : isSelected ? '#001736' : '#334155';
       ctx.fillText(p.name, textX, textY);
     });
+  }, [points, zoom, selectedNode, explosionFactor, isWireframe, isCameraAR]);
 
-  }, [points, rotation, zoom, selectedNode, explosionFactor, isWireframe, isCameraAR]);
+  const drawSceneRef = useRef(drawScene);
+  drawSceneRef.current = drawScene;
+
+  // Redraw whenever reactive render inputs change
+  useEffect(() => {
+    drawScene();
+  }, [drawScene]);
+
+  // RequestAnimationFrame for auto rotation (zero React state updates per frame)
+  useEffect(() => {
+    if (!autoRotate || isDragging) return;
+
+    let animId: number;
+    const tick = () => {
+      rotationRef.current = {
+        x: rotationRef.current.x + 0.003,
+        y: rotationRef.current.y + 0.002,
+      };
+      drawSceneRef.current();
+      animId = requestAnimationFrame(tick);
+    };
+    animId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(animId);
+  }, [autoRotate, isDragging]);
 
   // Mouse drag handlers
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     setIsDragging(true);
-    setDragStart({ x: e.clientX, y: e.clientY });
+    dragStartRef.current = { x: e.clientX, y: e.clientY };
   };
 
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (!isDragging) return;
-    const dx = e.clientX - dragStart.x;
-    const dy = e.clientY - dragStart.y;
-    
-    setRotation((prev) => ({
-      x: prev.x + dy * 0.01,
-      y: prev.y + dx * 0.01,
-    }));
-    
-    setDragStart({ x: e.clientX, y: e.clientY });
+    const dx = e.clientX - dragStartRef.current.x;
+    const dy = e.clientY - dragStartRef.current.y;
+
+    rotationRef.current = {
+      x: rotationRef.current.x + dy * 0.01,
+      y: rotationRef.current.y + dx * 0.01,
+    };
+    dragStartRef.current = { x: e.clientX, y: e.clientY };
+    drawSceneRef.current();
   };
 
   const handleMouseUp = () => {
@@ -350,6 +385,7 @@ export default function Interactive3DViewer({
       if (!canvas || !container) return;
       canvas.width = container.clientWidth;
       canvas.height = Math.max(340, container.clientHeight);
+      drawSceneRef.current();
     };
 
     handleResize();
@@ -357,6 +393,14 @@ export default function Interactive3DViewer({
     if (containerRef.current) observer.observe(containerRef.current);
     return () => observer.disconnect();
   }, []);
+
+  const selectHotspotNode = (nodeName: string) => {
+    setSelectedNode(nodeName);
+    const point = points.find((p) => p.name === nodeName);
+    if (point) {
+      setActiveHotspot({ name: point.name, description: point.description || '', color: point.color });
+    }
+  };
 
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -370,20 +414,21 @@ export default function Interactive3DViewer({
     const centerX = width / 2;
     const centerY = height / 2;
 
-    const sinX = Math.sin(rotation.x);
-    const cosX = Math.cos(rotation.x);
-    const sinY = Math.sin(rotation.y);
-    const cosY = Math.cos(rotation.y);
+    const { x: rotX, y: rotY } = rotationRef.current;
+    const sinX = Math.sin(rotX);
+    const cosX = Math.cos(rotX);
+    const sinY = Math.sin(rotY);
+    const cosY = Math.cos(rotY);
 
     for (const p of points) {
       const exX = p.x * explosionFactor;
       const exY = p.y * explosionFactor;
       const exZ = p.z * explosionFactor;
 
-      let x1 = exX * cosY - exZ * sinY;
-      let z1 = exX * sinY + exZ * cosY;
-      let y2 = exY * cosX - z1 * sinX;
-      let z2 = exY * sinX + z1 * cosX;
+      const x1 = exX * cosY - exZ * sinY;
+      const z1 = exX * sinY + exZ * cosY;
+      const y2 = exY * cosX - z1 * sinX;
+      const z2 = exY * sinX + z1 * cosX;
 
       const perspectiveScale = 300 / (300 - z2);
       const projX = centerX + x1 * zoom * perspectiveScale;
@@ -416,6 +461,7 @@ export default function Interactive3DViewer({
       {isCameraAR && (
         <video
           ref={videoRef}
+          aria-hidden="true"
           autoPlay
           playsInline
           muted
@@ -432,7 +478,7 @@ export default function Interactive3DViewer({
             </span>
             {isMastered && (
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
-                <CheckCircle2 className="w-3 h-3" />
+                <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
                 Mastered
               </span>
             )}
@@ -444,6 +490,8 @@ export default function Interactive3DViewer({
         <div className="flex flex-wrap items-center gap-2">
           {/* Camera AR Toggle */}
           <button
+            type="button"
+            aria-pressed={isCameraAR}
             onClick={() => setIsCameraAR(!isCameraAR)}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
               isCameraAR
@@ -451,12 +499,14 @@ export default function Interactive3DViewer({
                 : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700'
             }`}
           >
-            <Camera className="w-3.5 h-3.5" />
+            <Camera className="w-3.5 h-3.5" aria-hidden="true" />
             <span>{isCameraAR ? 'Exit AR Mode' : 'WebXR AR View'}</span>
           </button>
 
           {/* Wireframe / X-Ray Toggle */}
           <button
+            type="button"
+            aria-pressed={isWireframe}
             onClick={() => setIsWireframe(!isWireframe)}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
               isWireframe
@@ -464,7 +514,7 @@ export default function Interactive3DViewer({
                 : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700'
             }`}
           >
-            <Eye className="w-3.5 h-3.5" />
+            <Eye className="w-3.5 h-3.5" aria-hidden="true" />
             <span>X-Ray Wireframe</span>
           </button>
 
@@ -481,15 +531,35 @@ export default function Interactive3DViewer({
 
           {onMasterModel && !isMastered && (
             <button
+              type="button"
               onClick={onMasterModel}
               className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold shadow-md transition-all flex items-center gap-1 cursor-pointer"
             >
-              <Award className="w-3.5 h-3.5" />
+              <Award className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Mark Mastered</span>
             </button>
           )}
         </div>
       </div>
+
+      {/* Inline Camera Error Alert */}
+      {cameraError && (
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="relative z-20 mx-4 mb-2 px-4 py-2.5 rounded-xl bg-rose-950/90 border border-rose-500/40 text-rose-200 text-xs flex items-center justify-between gap-2"
+        >
+          <span>{cameraError}</span>
+          <button
+            type="button"
+            aria-label="Dismiss camera error"
+            onClick={() => setCameraError(null)}
+            className="p-1 text-rose-300 hover:text-white rounded-lg cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
       {/* Main 3D Canvas */}
       <canvas
@@ -498,12 +568,27 @@ export default function Interactive3DViewer({
         role="application"
         aria-label={`Interactive 3D viewer for ${modelName}. Use Arrow keys to rotate and plus or minus to zoom.`}
         onKeyDown={(e) => {
-          if (e.key === 'ArrowLeft') setRotation((r) => ({ ...r, y: r.y - 0.15 }));
-          else if (e.key === 'ArrowRight') setRotation((r) => ({ ...r, y: r.y + 0.15 }));
-          else if (e.key === 'ArrowUp') setRotation((r) => ({ ...r, x: r.x - 0.15 }));
-          else if (e.key === 'ArrowDown') setRotation((r) => ({ ...r, x: r.x + 0.15 }));
-          else if (e.key === '+' || e.key === '=') setZoom((z) => Math.min(2.5, z + 0.2));
-          else if (e.key === '-') setZoom((z) => Math.max(0.6, z - 0.2));
+          if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            rotationRef.current = { ...rotationRef.current, y: rotationRef.current.y - 0.15 };
+            drawSceneRef.current();
+          } else if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            rotationRef.current = { ...rotationRef.current, y: rotationRef.current.y + 0.15 };
+            drawSceneRef.current();
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            rotationRef.current = { ...rotationRef.current, x: rotationRef.current.x - 0.15 };
+            drawSceneRef.current();
+          } else if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            rotationRef.current = { ...rotationRef.current, x: rotationRef.current.x + 0.15 };
+            drawSceneRef.current();
+          } else if (e.key === '+' || e.key === '=') {
+            setZoom((z) => Math.min(2.5, z + 0.2));
+          } else if (e.key === '-') {
+            setZoom((z) => Math.max(0.6, z - 0.2));
+          }
         }}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
@@ -511,6 +596,32 @@ export default function Interactive3DViewer({
         onClick={handleCanvasClick}
         className="relative z-10 w-full h-full cursor-grab active:cursor-grabbing"
       />
+
+      {/* Keyboard-Accessible 3D Hotspot Pill Bar */}
+      {nodes.length > 0 && (
+        <div
+          role="group"
+          aria-label="Inspect 3D model nodes"
+          className="relative z-20 px-4 py-2 bg-slate-950/75 border-t border-slate-800/80 flex flex-wrap items-center gap-1.5"
+        >
+          <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 mr-1">Nodes:</span>
+          {nodes.map((node) => (
+            <button
+              key={node}
+              type="button"
+              aria-pressed={selectedNode === node}
+              onClick={() => selectHotspotNode(node)}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
+                selectedNode === node
+                  ? 'bg-[#fe6a34] text-white shadow-sm'
+                  : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700'
+              }`}
+            >
+              {node}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Exploded View Slider Bar Overlay */}
       <div className="relative z-20 px-6 py-3 bg-slate-950/80 backdrop-blur-xl border-t border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-4">
@@ -524,6 +635,7 @@ export default function Interactive3DViewer({
             max="2.5"
             step="0.1"
             value={explosionFactor}
+            aria-valuetext={`${((explosionFactor - 1) * 100).toFixed(0)}% exploded`}
             onChange={(e) => setExplosionFactor(parseFloat(e.target.value))}
             className="w-full sm:w-48 accent-purple-500 cursor-pointer"
           />
@@ -553,54 +665,59 @@ export default function Interactive3DViewer({
             <ZoomOut className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
           <button
+            type="button"
+            aria-pressed={autoRotate}
             onClick={() => setAutoRotate(!autoRotate)}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-1 cursor-pointer ${
               autoRotate ? 'bg-indigo-600/20 text-indigo-300 border border-indigo-500/30' : 'bg-slate-800 text-slate-400 border border-slate-700'
             }`}
           >
-            <RotateCw className={`w-3.5 h-3.5 ${autoRotate ? 'animate-spin' : ''}`} style={{ animationDuration: '6s' }} />
+            <RotateCw className={`w-3.5 h-3.5 ${autoRotate ? 'animate-spin' : ''}`} style={{ animationDuration: '6s' }} aria-hidden="true" />
             <span>Auto Orbit</span>
           </button>
         </div>
       </div>
 
       {/* Floating Interactive Hotspot Popover Card */}
-      {activeHotspot && (
-        <div className="absolute bottom-16 left-6 right-6 sm:right-auto sm:max-w-md z-30 bg-slate-900/95 border border-indigo-500/40 rounded-2xl p-4 shadow-2xl backdrop-blur-xl animate-fade-in space-y-2">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="w-3 h-3 rounded-full" style={{ backgroundColor: activeHotspot.color }}></span>
-              <h4 className="text-sm font-bold text-white">{activeHotspot.name}</h4>
-            </div>
-            <button
-              type="button"
-              aria-label="Close hotspot details"
-              onClick={() => setActiveHotspot(null)}
-              className="p-1 text-slate-400 hover:text-white rounded-lg bg-slate-800"
-            >
-              <X className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          </div>
-
-          <p className="text-xs text-slate-300 leading-relaxed">
-            {activeHotspot.description}
-          </p>
-
-          <div className="pt-2 flex items-center justify-between gap-2 border-t border-slate-800">
-            <VoiceAssistant textToSpeak={`${activeHotspot.name}: ${activeHotspot.description}`} />
-
-            {onAskAI && (
+      <div aria-live="polite">
+        {activeHotspot && (
+          <div className="absolute bottom-24 left-6 right-6 sm:right-auto sm:max-w-md z-30 bg-slate-900/95 border border-indigo-500/40 rounded-2xl p-4 shadow-2xl backdrop-blur-xl animate-fade-in space-y-2">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span aria-hidden="true" className="w-3 h-3 rounded-full" style={{ backgroundColor: activeHotspot.color }}></span>
+                <h4 className="text-sm font-bold text-white">{activeHotspot.name}</h4>
+              </div>
               <button
-                onClick={() => onAskAI(`Explain the function and significance of "${activeHotspot.name}" in ${modelName}.`)}
-                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-xl text-xs transition-all shadow flex items-center gap-1 cursor-pointer"
+                type="button"
+                aria-label="Close hotspot details"
+                onClick={() => setActiveHotspot(null)}
+                className="p-1 text-slate-400 hover:text-white rounded-lg bg-slate-800 cursor-pointer"
               >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>Ask AI</span>
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
-            )}
+            </div>
+
+            <p className="text-xs text-slate-300 leading-relaxed">
+              {activeHotspot.description}
+            </p>
+
+            <div className="pt-2 flex items-center justify-between gap-2 border-t border-slate-800">
+              <VoiceAssistant textToSpeak={`${activeHotspot.name}: ${activeHotspot.description}`} />
+
+              {onAskAI && (
+                <button
+                  type="button"
+                  onClick={() => onAskAI(`Explain the function and significance of "${activeHotspot.name}" in ${modelName}.`)}
+                  className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-xl text-xs transition-all shadow flex items-center gap-1 cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Ask AI</span>
+                </button>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

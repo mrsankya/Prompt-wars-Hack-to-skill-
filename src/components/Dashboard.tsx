@@ -1,18 +1,17 @@
-import React, { useState, useEffect, Suspense, lazy } from 'react';
-import { 
-  Compass, 
-  Camera, 
-  Sparkles, 
-  BookOpen, 
-  Settings, 
-  LogOut, 
-  HelpCircle, 
-  Search, 
-  GraduationCap, 
-  TrendingUp, 
-  Clock, 
-  Award, 
-  ChevronRight, 
+import React, { useState, useEffect, useRef, useMemo, Suspense, lazy } from 'react';
+import {
+  Compass,
+  Camera,
+  Sparkles,
+  BookOpen,
+  Settings,
+  LogOut,
+  HelpCircle,
+  GraduationCap,
+  TrendingUp,
+  Clock,
+  Award,
+  ChevronRight,
   ChevronLeft,
   Book,
   Grid,
@@ -21,17 +20,27 @@ import {
   BookMarked,
   Plus,
   Trash2,
-  RotateCcw, 
-  X,
+  RotateCcw,
   List,
   ShieldCheck,
   Brain,
   Layers,
   Trophy,
-  Flame
+  Flame,
 } from 'lucide-react';
 import { ClassLevel, SubjectName, StudyTask, Model3D, ChatMessage } from '../types';
 import { NCERT_BOOKS, NcertChapter, NcertBook } from '../ncertData';
+import ErrorBoundary from './ErrorBoundary';
+import { fetchWithTimeout } from '../utils/fetchWithTimeout';
+
+interface ScannedModelInput {
+  name: string;
+  category: string;
+  description: string;
+  nodes?: string[];
+  subject?: SubjectName;
+  tasks?: Array<{ title: string; description: string }>;
+}
 
 const Interactive3DViewer = lazy(() => import('./Interactive3DViewer'));
 const TaskPlanner = lazy(() => import('./TaskPlanner'));
@@ -67,7 +76,7 @@ interface DashboardProps {
   totalStudyTime: number;
   models: Model3D[];
   onMasterModel: (id: string) => void;
-  onAddScannedModel: (model: any) => void;
+  onAddScannedModel: (model: ScannedModelInput) => void;
   chatHistory: ChatMessage[];
   onSendChatMessage: (
     text: string, 
@@ -104,26 +113,47 @@ export default function Dashboard({
   onClearChat,
   onRegenerateResponse,
 }: DashboardProps) {
-  const [activeTab, setActiveTab] = useState<'overview' | 'studio' | 'library' | 'scan' | 'tutor' | 'planner' | 'settings' | 'admin' | 'quiz' | 'flashcards' | 'leaderboard'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'studio' | 'library' | 'scan' | 'tutor' | 'planner' | 'settings' | 'admin' | 'quiz' | 'flashcards' | 'leaderboard'>('studio');
   
   // Calculate dynamic XP and Level
-  const totalCompletedTasks = tasks.filter(t => t.completed).length;
-  const totalMasteredModels = models.filter(m => m.mastered).length;
+  const totalCompletedTasks = useMemo(() => tasks.filter(t => t.completed).length, [tasks]);
+  const totalMasteredModels = useMemo(() => models.filter(m => m.mastered).length, [models]);
   const userXP = 120 + (totalCompletedTasks * 50) + (totalMasteredModels * 75) + Math.floor((totalStudyTime / 600) * 30);
   const userLevel = Math.floor(userXP / 200) + 1;
   const [selectedSubject, setSelectedSubject] = useState<SubjectName | null>(null);
   const [activeModelId, setActiveModelId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeAttachment, setActiveAttachment] = useState<{ name: string; mimeType: string; base64: string } | null>(null);
+  const [dashboardNotice, setDashboardNotice] = useState<string | null>(null);
 
-  // Interactive Cursor Position State for Welcome Banner Particles
+  // Interactive Cursor Position State for Welcome Banner Particles (RAF-throttled)
   const [bannerMousePos, setBannerMousePos] = useState({ x: 0, y: 0 });
+  const mouseRafRef = useRef<number | null>(null);
+  const timersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      if (mouseRafRef.current !== null) cancelAnimationFrame(mouseRafRef.current);
+      timersRef.current.forEach((id) => window.clearInterval(id));
+      timersRef.current = [];
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!dashboardNotice) return;
+    const t = window.setTimeout(() => setDashboardNotice(null), 5000);
+    return () => window.clearTimeout(t);
+  }, [dashboardNotice]);
 
   const handleBannerMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (mouseRafRef.current !== null) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const mouseX = (e.clientX - rect.left - rect.width / 2) / (rect.width / 2);
     const mouseY = (e.clientY - rect.top - rect.height / 2) / (rect.height / 2);
-    setBannerMousePos({ x: mouseX, y: mouseY });
+    mouseRafRef.current = requestAnimationFrame(() => {
+      setBannerMousePos({ x: mouseX, y: mouseY });
+      mouseRafRef.current = null;
+    });
   };
 
   const handleBannerMouseLeave = () => {
@@ -176,7 +206,9 @@ export default function Dashboard({
     };
 
     const updated = { ...booksData };
-    if (!updated[classLevel]) updated[classLevel] = {} as any;
+    if (!updated[classLevel]) {
+      updated[classLevel] = { ...NCERT_BOOKS[classLevel] };
+    }
     if (!updated[classLevel][selectedSubject]) {
       updated[classLevel][selectedSubject] = {
         title: `Science - Class ${classLevel} (${selectedSubject})`,
@@ -236,61 +268,8 @@ export default function Dashboard({
   };
 
   const handleResetToStandardCurriculum = () => {
-    if (window.confirm("Are you sure you want to restore the standard CBSE NCERT textbook syllabus? This will discard your custom chapters and topics.")) {
-      saveBooksData(NCERT_BOOKS);
-    }
-  };
-
-  const handleSearchSubmit = () => {
-    const term = searchQuery.trim().toLowerCase();
-    if (!term) return;
-
-    // 1. Search currently selected subject chapters first
-    if (selectedSubject) {
-      const currentBook = booksData[classLevel]?.[selectedSubject];
-      if (currentBook) {
-        const match = currentBook.chapters.find(ch => 
-          ch.title.toLowerCase().includes(term) ||
-          ch.topics.some(t => t.toLowerCase().includes(term))
-        );
-        if (match) {
-          setExpandedChapterId(match.id);
-          if (activeTab !== 'library') {
-            setActiveTab('library');
-          }
-          return;
-        }
-      }
-    }
-
-    // 2. Search across ALL subjects for a matching chapter/topic
-    for (const sub of subjects) {
-      const book = booksData[classLevel]?.[sub];
-      if (book) {
-        const match = book.chapters.find(ch => 
-          ch.title.toLowerCase().includes(term) ||
-          ch.topics.some(t => t.toLowerCase().includes(term))
-        );
-        if (match) {
-          setSelectedSubject(sub);
-          setExpandedChapterId(match.id);
-          setActiveTab('library');
-          return;
-        }
-      }
-    }
-
-    // 3. Search across all interactive 3D models
-    const matchingModel = models.find(m => 
-      m.classLevel === classLevel &&
-      (m.name.toLowerCase().includes(term) || m.category.toLowerCase().includes(term))
-    );
-    if (matchingModel) {
-      setSelectedSubject(matchingModel.subject);
-      setActiveModelId(matchingModel.id);
-      setActiveTab('library');
-      return;
-    }
+    saveBooksData(NCERT_BOOKS);
+    setDashboardNotice('Restored the standard CBSE NCERT textbook syllabus.');
   };
 
   const handleClearSearch = () => {
@@ -356,10 +335,10 @@ export default function Dashboard({
     setGenerationStatus('Connecting to Gemini AI...');
     setLastGeneratedTopic(topicName);
 
-    const progressInterval = setInterval(() => {
+    const progressInterval = window.setInterval(() => {
       setGenerationProgress(p => {
         if (p >= 95) {
-          clearInterval(progressInterval);
+          window.clearInterval(progressInterval);
           return 95;
         }
         return p + Math.floor(Math.random() * 8) + 3;
@@ -374,15 +353,16 @@ export default function Dashboard({
     ];
 
     let currentStatusIndex = 0;
-    const statusInterval = setInterval(() => {
+    const statusInterval = window.setInterval(() => {
       if (currentStatusIndex < statusUpdates.length) {
         setGenerationStatus(statusUpdates[currentStatusIndex]);
         currentStatusIndex++;
       }
     }, 2200);
+    timersRef.current.push(progressInterval, statusInterval);
 
     try {
-      const response = await fetch('/api/scan/simulate', {
+      const response = await fetchWithTimeout('/api/scan/simulate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -390,16 +370,16 @@ export default function Dashboard({
           selectedClass: classLevel,
           selectedSubject: selectedSubject || 'Biology',
         }),
-      });
+      }, 45000);
 
       const data = await response.json();
       
-      clearInterval(progressInterval);
-      clearInterval(statusInterval);
+      window.clearInterval(progressInterval);
+      window.clearInterval(statusInterval);
       setGenerationProgress(100);
       setGenerationStatus('Rendering 3D model vertices...');
 
-      setTimeout(() => {
+      const finishTimer = window.setTimeout(() => {
         const enrichedModel = {
           ...data.model,
           subject: selectedSubject || 'Biology',
@@ -410,49 +390,51 @@ export default function Dashboard({
         setIsGenerating3D(false);
         setGenerationProgress(0);
         setGenerationStatus('');
-      }, 1000);
+      }, 300);
+      timersRef.current.push(finishTimer);
 
     } catch (e) {
-      console.error("Failed to generate model:", e);
-      clearInterval(progressInterval);
-      clearInterval(statusInterval);
+      if (import.meta.env.DEV) console.error('Failed to generate model:', e);
+      window.clearInterval(progressInterval);
+      window.clearInterval(statusInterval);
       setIsGenerating3D(false);
-      alert("Model generation failed. Please check your internet connection and verify your API key.");
+      setDashboardNotice('Model generation failed. Please check your connection and try again.');
     }
   };
 
   // Switch classLevel helper (simulated inside settings tab)
   const [currentClass, setCurrentClass] = useState<ClassLevel>(classLevel);
 
-  // Statistics calculation that is actively run!
-  // Mapped on the current selected subject + classLevel, or global averages if no subject is selected
-  const activeSubjectTasks = tasks.filter(
-    t => (selectedSubject ? t.subject === selectedSubject : true) && t.classLevel === classLevel
+  const activeSubjectTasks = useMemo(
+    () => tasks.filter(
+      t => (selectedSubject ? t.subject === selectedSubject : true) && t.classLevel === classLevel
+    ),
+    [tasks, selectedSubject, classLevel]
   );
 
   const completedTasksCount = activeSubjectTasks.filter(t => t.completed).length;
   const totalTasksCount = activeSubjectTasks.length;
   const rawPercentage = totalTasksCount > 0 ? Math.round((completedTasksCount / totalTasksCount) * 100) : 0;
   
-  // Actively running progress completion rate
-  const completionRate = selectedSubject ? rawPercentage : 78; // 78 is average across all
+  const completionRate = selectedSubject ? rawPercentage : 78;
 
   const studyTimeHours = selectedSubject 
     ? (totalStudyTime / 3600).toFixed(2)
-    : (120 + totalStudyTime / 3600).toFixed(2); // Mock baseline plus actual study timer additions
+    : (120 + totalStudyTime / 3600).toFixed(2);
 
   const masteredCount = selectedSubject
     ? models.filter(m => m.subject === selectedSubject && m.classLevel === classLevel && m.mastered).length
-    : models.filter(m => m.mastered).length + 42; // baseline
+    : models.filter(m => m.mastered).length + 42;
 
-  // Filter models based on search query and subject
-  const filteredModels = models.filter((m) => {
-    const matchesSearch = m.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
-                          m.category.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesSubject = selectedSubject ? m.subject === selectedSubject : true;
-    const matchesClass = m.classLevel === classLevel;
-    return matchesSearch && matchesSubject && matchesClass;
-  });
+  const filteredModels = useMemo(() => {
+    const q = searchQuery.toLowerCase();
+    return models.filter((m) => {
+      const matchesSearch = m.name.toLowerCase().includes(q) || m.category.toLowerCase().includes(q);
+      const matchesSubject = selectedSubject ? m.subject === selectedSubject : true;
+      const matchesClass = m.classLevel === classLevel;
+      return matchesSearch && matchesSubject && matchesClass;
+    });
+  }, [models, searchQuery, selectedSubject, classLevel]);
 
   const activeModel = models.find((m) => m.id === activeModelId) || filteredModels[0] || null;
 
@@ -481,35 +463,22 @@ export default function Dashboard({
             </span>
           </div>
 
-          {/* New Scan Orange Button */}
+          {/* Primary CTA: Launch AI Study Studio */}
           <button
-            onClick={() => {
-              if (!selectedSubject) handleSelectSubject('Biology');
-              setActiveTab('scan');
-            }}
+            type="button"
+            onClick={() => setActiveTab('studio')}
             className="w-full bg-[#fe6a34] hover:bg-secondary-dark text-white font-bold py-3 px-4 rounded-lg text-xs flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm mb-6"
             id="sidebar_btn_new_scan"
           >
-            <Camera className="w-4 h-4" />
-            <span>New Scan</span>
+            <Sparkles className="w-4 h-4" aria-hidden="true" />
+            <span>AI Study Studio</span>
           </button>
 
           {/* Main Navigation Menu */}
           <nav aria-label="Workspace navigation" className="space-y-1">
             <button
-              onClick={() => setActiveTab('overview')}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                activeTab === 'overview'
-                  ? 'bg-primary/5 text-primary border-l-4 border-primary pl-2'
-                  : 'text-charcoal/60 hover:bg-surface-container hover:text-primary'
-              }`}
-              id="sidebar_nav_overview"
-            >
-              <Grid className="w-4 h-4 shrink-0" />
-              <span>Overview</span>
-            </button>
-
-            <button
+              type="button"
+              aria-current={activeTab === 'studio' ? 'page' : undefined}
               onClick={() => setActiveTab('studio')}
               className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                 activeTab === 'studio'
@@ -519,15 +488,32 @@ export default function Dashboard({
               id="sidebar_nav_studio"
             >
               <span className="flex items-center gap-3">
-                <Sparkles className="w-4 h-4 shrink-0 text-[#fe6a34]" />
+                <Sparkles className="w-4 h-4 shrink-0 text-[#fe6a34]" aria-hidden="true" />
                 <span>AI Study Studio</span>
               </span>
               <span className="px-1.5 py-0.5 rounded bg-[#fe6a34] text-white text-[9px] font-extrabold tracking-wider">
-                NEW
+                CORE
               </span>
             </button>
 
             <button
+              type="button"
+              aria-current={activeTab === 'overview' ? 'page' : undefined}
+              onClick={() => setActiveTab('overview')}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                activeTab === 'overview'
+                  ? 'bg-primary/5 text-primary border-l-4 border-primary pl-2'
+                  : 'text-charcoal/60 hover:bg-surface-container hover:text-primary'
+              }`}
+              id="sidebar_nav_overview"
+            >
+              <Grid className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Overview</span>
+            </button>
+
+            <button
+              type="button"
+              aria-current={activeTab === 'library' ? 'page' : undefined}
               onClick={() => {
                 if (!selectedSubject) handleSelectSubject('Biology');
                 setActiveTab('library');
@@ -539,11 +525,13 @@ export default function Dashboard({
               }`}
               id="sidebar_nav_library"
             >
-              <Book className="w-4 h-4 shrink-0" />
+              <Book className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>My Library</span>
             </button>
 
             <button
+              type="button"
+              aria-current={activeTab === 'planner' ? 'page' : undefined}
               onClick={() => {
                 if (!selectedSubject) handleSelectSubject('Biology');
                 setActiveTab('planner');
@@ -555,11 +543,13 @@ export default function Dashboard({
               }`}
               id="sidebar_nav_planner"
             >
-              <List className="w-4 h-4 shrink-0" />
+              <List className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>Task Planner</span>
             </button>
 
             <button
+              type="button"
+              aria-current={activeTab === 'scan' ? 'page' : undefined}
               onClick={() => {
                 if (!selectedSubject) handleSelectSubject('Biology');
                 setActiveTab('scan');
@@ -571,11 +561,13 @@ export default function Dashboard({
               }`}
               id="sidebar_nav_scan"
             >
-              <Camera className="w-4 h-4 shrink-0" />
-              <span>Scan & Learn</span>
+              <Camera className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Scan &amp; Learn</span>
             </button>
 
             <button
+              type="button"
+              aria-current={activeTab === 'tutor' ? 'page' : undefined}
               onClick={() => {
                 if (!selectedSubject) handleSelectSubject('Biology');
                 setActiveTab('tutor');
@@ -587,11 +579,13 @@ export default function Dashboard({
               }`}
               id="sidebar_nav_tutor"
             >
-              <Sparkles className="w-4 h-4 shrink-0" />
+              <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>AI Tutor</span>
             </button>
 
             <button
+              type="button"
+              aria-current={activeTab === 'quiz' ? 'page' : undefined}
               onClick={() => {
                 if (!selectedSubject) handleSelectSubject('Biology');
                 setActiveTab('quiz');
@@ -603,11 +597,13 @@ export default function Dashboard({
               }`}
               id="sidebar_nav_quiz"
             >
-              <Brain className="w-4 h-4 shrink-0 text-purple-600" />
+              <Brain className="w-4 h-4 shrink-0 text-purple-600" aria-hidden="true" />
               <span>AI Quizzes</span>
             </button>
 
             <button
+              type="button"
+              aria-current={activeTab === 'flashcards' ? 'page' : undefined}
               onClick={() => {
                 if (!selectedSubject) handleSelectSubject('Biology');
                 setActiveTab('flashcards');
@@ -619,11 +615,13 @@ export default function Dashboard({
               }`}
               id="sidebar_nav_flashcards"
             >
-              <Layers className="w-4 h-4 shrink-0 text-amber-600" />
+              <Layers className="w-4 h-4 shrink-0 text-amber-600" aria-hidden="true" />
               <span>Revision Cards</span>
             </button>
 
             <button
+              type="button"
+              aria-current={activeTab === 'leaderboard' ? 'page' : undefined}
               onClick={() => {
                 if (!selectedSubject) handleSelectSubject('Biology');
                 setActiveTab('leaderboard');
@@ -635,11 +633,13 @@ export default function Dashboard({
               }`}
               id="sidebar_nav_leaderboard"
             >
-              <Trophy className="w-4 h-4 shrink-0 text-amber-500" />
+              <Trophy className="w-4 h-4 shrink-0 text-amber-500" aria-hidden="true" />
               <span>Leaderboard</span>
             </button>
 
             <button
+              type="button"
+              aria-current={activeTab === 'settings' ? 'page' : undefined}
               onClick={() => setActiveTab('settings')}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                 activeTab === 'settings'
@@ -648,11 +648,13 @@ export default function Dashboard({
               }`}
               id="sidebar_nav_settings"
             >
-              <Settings className="w-4 h-4 shrink-0" />
+              <Settings className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>Settings</span>
             </button>
 
             <button
+              type="button"
+              aria-current={activeTab === 'admin' ? 'page' : undefined}
               onClick={() => setActiveTab('admin')}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-semibold transition-all cursor-pointer mt-2 ${
                 activeTab === 'admin'
@@ -675,22 +677,24 @@ export default function Dashboard({
           </div>
           
           <button
+            type="button"
             onClick={() => {
-              alert("LearnFlow Help Desk: Speak with your course coordinators or check standard curriculum mapping.");
+              setDashboardNotice('LearnFlow Help Desk: Use AI Study Studio for YouTube/PDF/PPT/DOCX study kits, or select a subject above for NCERT 3D models.');
             }}
             className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-semibold text-charcoal/60 hover:bg-surface-container hover:text-primary cursor-pointer transition-all"
             id="sidebar_btn_help"
           >
-            <HelpCircle className="w-4 h-4" />
+            <HelpCircle className="w-4 h-4" aria-hidden="true" />
             <span>Help Desk</span>
           </button>
 
           <button
+            type="button"
             onClick={onLogout}
             className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer transition-all"
             id="sidebar_btn_logout"
           >
-            <LogOut className="w-4 h-4" />
+            <LogOut className="w-4 h-4" aria-hidden="true" />
             <span>Logout</span>
           </button>
         </div>
@@ -704,7 +708,7 @@ export default function Dashboard({
           
           {/* Welcome academic banner */}
           <div className="flex-1 flex items-center gap-2">
-            <GraduationCap className="w-5 h-5 text-secondary shrink-0" />
+            <GraduationCap className="w-5 h-5 text-secondary shrink-0" aria-hidden="true" />
             <h1 className="text-sm font-extrabold text-primary">
               Welcome back, <span className="text-secondary">{userName}</span>
             </h1>
@@ -715,10 +719,12 @@ export default function Dashboard({
             <span className="text-xs font-bold text-primary font-mono hidden lg:inline uppercase tracking-wider">
               Selected Subject:
             </span>
-            <div className="flex bg-surface-container-low p-1 rounded-lg border border-card-border shrink-0">
+            <div role="group" aria-label="Select subject" className="flex bg-surface-container-low p-1 rounded-lg border border-card-border shrink-0">
               {subjects.map((sub) => (
                 <button
                   key={sub}
+                  type="button"
+                  aria-pressed={selectedSubject === sub}
                   onClick={() => handleSelectSubject(sub)}
                   className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer ${
                     selectedSubject === sub
@@ -733,16 +739,17 @@ export default function Dashboard({
             </div>
             
             <div className="flex items-center gap-1.5 bg-primary/10 text-primary border border-primary/20 rounded-lg px-2.5 py-1.5 text-xs font-bold">
-              <GraduationCap className="w-4 h-4" />
+              <GraduationCap className="w-4 h-4" aria-hidden="true" />
               <span>{classLevel}</span>
             </div>
 
             <button
+              type="button"
               onClick={() => setActiveTab('leaderboard')}
               className="flex items-center gap-1.5 bg-amber-500/10 text-amber-600 border border-amber-500/30 rounded-lg px-2.5 py-1.5 text-xs font-extrabold font-mono hover:bg-amber-500/20 transition-all cursor-pointer shadow-3xs"
               title="View Leaderboard & Badges"
             >
-              <Flame className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
+              <Flame className="w-3.5 h-3.5 fill-amber-500 text-amber-500" aria-hidden="true" />
               <span>{userXP} XP (Lvl {userLevel})</span>
             </button>
           </div>
@@ -751,6 +758,21 @@ export default function Dashboard({
 
         {/* CONTAINER WORKSPACE FOR TABS */}
         <main id="main-content" tabIndex={-1} className="flex-1 p-6 md:p-8 overflow-y-auto">
+          <div role="status" aria-live="polite" className="mb-4">
+            {dashboardNotice && (
+              <div className="p-3.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-900 text-xs font-semibold flex items-center justify-between gap-3">
+                <span>{dashboardNotice}</span>
+                <button
+                  type="button"
+                  aria-label="Dismiss notice"
+                  onClick={() => setDashboardNotice(null)}
+                  className="text-indigo-700 hover:text-indigo-950 font-bold px-1.5 py-0.5 rounded cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+          </div>
 
           {/* Fallback Screen: Subject NOT Selected Gate */}
           {(!selectedSubject && activeTab !== 'studio' && activeTab !== 'admin' && activeTab !== 'settings' && activeTab !== 'quiz' && activeTab !== 'flashcards' && activeTab !== 'leaderboard') ? (
@@ -809,9 +831,10 @@ export default function Dashboard({
             </div>
           ) : (
             /* ACTIVE WORKSPACE */
+            <ErrorBoundary fallbackTitle="Workspace module encountered an error">
             <Suspense
               fallback={
-                <div role="status" className="p-12 text-center text-xs font-semibold text-charcoal/60">
+                <div role="status" aria-live="polite" className="p-12 text-center text-xs font-semibold text-charcoal/60">
                   Loading workspace module...
                 </div>
               }
@@ -909,29 +932,31 @@ export default function Dashboard({
 
                     {/* Banner Foreground Content */}
                     <div className="space-y-3 relative z-10 max-w-2xl">
-                      <h3 className="text-xl md:text-3xl font-extrabold tracking-tight drop-shadow-sm">
+                      <h2 className="text-xl md:text-3xl font-extrabold tracking-tight drop-shadow-sm">
                         Welcome back, {userName}!
-                      </h3>
+                      </h2>
                       <p className="text-xs md:text-sm text-white/90 font-medium leading-relaxed max-w-xl drop-shadow-xs">
                         Ready to dive back into <strong className="text-secondary font-bold">{selectedSubject}</strong>? Your AI Tutor has prepared 3 new interactive models based on your last scan.
                       </p>
                       
                       <div className="pt-2 flex flex-wrap gap-3">
                         <button
+                          type="button"
                           onClick={() => setActiveTab('studio')}
                           className="bg-[#fe6a34] hover:bg-secondary-dark text-white text-xs md:text-sm py-2.5 px-5 rounded-xl font-extrabold flex items-center gap-2 cursor-pointer transition-all shadow-md hover:shadow-lg transform hover:scale-105 active:scale-95"
                           id="overview_banner_studio_btn"
                         >
-                          <Sparkles className="w-4 h-4" />
+                          <Sparkles className="w-4 h-4" aria-hidden="true" />
                           <span>Open AI Study Studio</span>
                         </button>
                         <button
+                          type="button"
                           onClick={() => setActiveTab('scan')}
                           className="bg-white/15 hover:bg-white/25 border border-white/30 text-white text-xs md:text-sm py-2.5 px-5 rounded-xl font-extrabold flex items-center gap-2 cursor-pointer transition-all"
                           id="overview_banner_scan_btn"
                         >
-                          <Camera className="w-4 h-4" />
-                          <span>Scan & Learn 3D</span>
+                          <Camera className="w-4 h-4" aria-hidden="true" />
+                          <span>Scan &amp; Learn 3D</span>
                         </button>
                       </div>
                     </div>
@@ -939,7 +964,7 @@ export default function Dashboard({
 
                   {/* Learning Progress Panel (All Bars are Actively Run!) */}
                   <div>
-                    <h3 className="text-lg font-bold text-primary mb-4">Learning Progress</h3>
+                    <h2 className="text-lg font-bold text-primary mb-4">Learning Progress</h2>
                     
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                       
@@ -950,9 +975,9 @@ export default function Dashboard({
                             <span className="text-xs font-bold text-charcoal/50 uppercase tracking-wider font-mono">
                               Completion Rate
                             </span>
-                            <TrendingUp className="w-5 h-5 text-emerald-500" />
+                            <TrendingUp className="w-5 h-5 text-emerald-500" aria-hidden="true" />
                           </div>
-                          <h4 className="text-3xl font-extrabold font-mono text-primary mt-1.5">{completionRate}%</h4>
+                          <p className="text-3xl font-extrabold font-mono text-primary mt-1.5">{completionRate}%</p>
                         </div>
                         
                         {/* Image 1: Full Cover Background */}
@@ -960,12 +985,21 @@ export default function Dashboard({
                           <img 
                             src="/progress-completion-rate.png" 
                             alt="Completion Rate Growth Graph" 
+                            loading="lazy"
+                            decoding="async"
                             className="w-full h-full object-cover object-center"
                           />
                         </div>
 
                         <div>
-                          <div className="w-full bg-surface-container h-2 rounded-full overflow-hidden">
+                          <div
+                            role="progressbar"
+                            aria-label="Syllabus completion rate"
+                            aria-valuenow={completionRate}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            className="w-full bg-surface-container h-2 rounded-full overflow-hidden"
+                          >
                             <div 
                               className="bg-emerald-500 h-full transition-all duration-500"
                               style={{ width: `${completionRate}%` }}
@@ -984,9 +1018,9 @@ export default function Dashboard({
                             <span className="text-xs font-bold text-charcoal/50 uppercase tracking-wider font-mono">
                               Study Time
                             </span>
-                            <Clock className="w-5 h-5 text-secondary animate-pulse" />
+                            <Clock className="w-5 h-5 text-secondary animate-pulse" aria-hidden="true" />
                           </div>
-                          <h4 className="text-3xl font-extrabold font-mono text-primary mt-1.5">{studyTimeHours}h</h4>
+                          <p className="text-3xl font-extrabold font-mono text-primary mt-1.5">{studyTimeHours}h</p>
                         </div>
 
                         {/* Image 2: Full Cover Background */}
@@ -994,12 +1028,21 @@ export default function Dashboard({
                           <img 
                             src="/progress-study-time.png" 
                             alt="Study Time Books Illustration" 
+                            loading="lazy"
+                            decoding="async"
                             className="w-full h-full object-cover object-center"
                           />
                         </div>
 
                         <div>
-                          <div className="w-full bg-surface-container h-2 rounded-full overflow-hidden">
+                          <div
+                            role="progressbar"
+                            aria-label="Study time goal progress"
+                            aria-valuenow={Math.round(Math.min(100, (parseFloat(studyTimeHours) / 150) * 100))}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            className="w-full bg-surface-container h-2 rounded-full overflow-hidden"
+                          >
                             <div 
                               className="bg-secondary h-full transition-all duration-300"
                               style={{ width: `${Math.min(100, (parseFloat(studyTimeHours) / 150) * 100)}%` }}
@@ -1018,9 +1061,9 @@ export default function Dashboard({
                             <span className="text-xs font-bold text-charcoal/50 uppercase tracking-wider font-mono">
                               Concepts Mastered
                             </span>
-                            <Award className="w-5 h-5 text-primary" />
+                            <Award className="w-5 h-5 text-primary" aria-hidden="true" />
                           </div>
-                          <h4 className="text-3xl font-extrabold font-mono text-primary mt-1.5">{masteredCount}+</h4>
+                          <p className="text-3xl font-extrabold font-mono text-primary mt-1.5">{masteredCount}+</p>
                         </div>
 
                         {/* Image 3: Full Cover Background */}
@@ -1028,12 +1071,21 @@ export default function Dashboard({
                           <img 
                             src="/progress-concepts-mastered.png" 
                             alt="Concepts Mastered Graduation Cap" 
+                            loading="lazy"
+                            decoding="async"
                             className="w-full h-full object-cover object-center"
                           />
                         </div>
 
                         <div>
-                          <div className="w-full bg-surface-container h-2 rounded-full overflow-hidden">
+                          <div
+                            role="progressbar"
+                            aria-label="Concepts mastered progress"
+                            aria-valuenow={Math.round(Math.min(100, (masteredCount / 60) * 100))}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            className="w-full bg-surface-container h-2 rounded-full overflow-hidden"
+                          >
                             <div 
                               className="bg-primary h-full transition-all duration-300"
                               style={{ width: `${Math.min(100, (masteredCount / 60) * 100)}%` }}
@@ -1051,41 +1103,42 @@ export default function Dashboard({
                   {/* Recent 3D Models (Filtered by active subject) */}
                   <div>
                     <div className="flex items-center justify-between mb-4">
-                      <h3 className="text-lg font-bold text-primary">Recent 3D Models</h3>
-                      <button 
+                      <h2 className="text-lg font-bold text-primary">Recent 3D Models</h2>
+                      <button
+                        type="button"
                         onClick={() => setActiveTab('library')}
                         className="text-xs font-bold text-secondary flex items-center gap-1 hover:underline cursor-pointer"
                         id="overview_view_all_models"
                       >
                         <span>View All</span>
-                        <ChevronRight className="w-4 h-4" />
+                        <ChevronRight className="w-4 h-4" aria-hidden="true" />
                       </button>
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                       {filteredModels.slice(0, 3).map((model) => (
-                        <div
+                        <button
                           key={model.id}
+                          type="button"
                           onClick={() => {
                             setActiveModelId(model.id);
                             setActiveTab('library');
                           }}
-                          className="bg-white border border-card-border rounded-xl overflow-hidden hover:border-secondary/40 shadow-2xs hover:shadow-sm cursor-pointer transition-all flex flex-col justify-between group"
+                          className="text-left bg-white border border-card-border rounded-xl overflow-hidden hover:border-secondary/40 shadow-2xs hover:shadow-sm cursor-pointer transition-all flex flex-col justify-between group"
                           id={`recent_model_card_${model.id}`}
                         >
-                          <div className="p-4 bg-surface-container-low min-h-32 flex items-center justify-center relative">
+                          <div className="p-4 bg-surface-container-low min-h-32 w-full flex items-center justify-center relative">
                             <span className="absolute top-2 left-2 bg-primary/10 text-primary text-[9px] font-mono px-2 py-0.5 rounded font-semibold border border-primary/15">
                               {model.category}
                             </span>
                             
-                            {/* Rotating geometric visual helper in miniature */}
-                            <Compass className="w-10 h-10 text-secondary/30 group-hover:rotate-45 group-hover:scale-110 transition-transform duration-500" />
+                            <Compass className="w-10 h-10 text-secondary/30 group-hover:rotate-45 group-hover:scale-110 transition-transform duration-500" aria-hidden="true" />
                           </div>
 
-                          <div className="p-4 border-t border-card-border">
-                            <h4 className="font-bold text-sm text-primary group-hover:text-secondary transition-colors">
+                          <div className="p-4 border-t border-card-border w-full">
+                            <h3 className="font-bold text-sm text-primary group-hover:text-secondary transition-colors">
                               {model.name}
-                            </h4>
+                            </h3>
                             <p className="text-xs text-charcoal/50 mt-1 line-clamp-2 leading-relaxed">
                               {model.description}
                             </p>
@@ -1097,7 +1150,7 @@ export default function Dashboard({
                               </span>
                             </div>
                           </div>
-                        </div>
+                        </button>
                       ))}
 
                       {filteredModels.length === 0 && (
@@ -1123,7 +1176,7 @@ export default function Dashboard({
                         <BookMarked className="w-8 h-8 text-secondary" />
                       </div>
                       <div className="max-w-md mx-auto">
-                        <h3 className="text-lg font-bold text-primary">No Subject Selected</h3>
+                        <h2 className="text-lg font-bold text-primary">No Subject Selected</h2>
                         <p className="text-xs text-charcoal/60 mt-2">
                           Please select a curriculum subject from the top navigation bar or choose one below to view CBSE books and generate 3D models.
                         </p>
@@ -1168,7 +1221,7 @@ export default function Dashboard({
                           onAddScannedModel(generatedModel);
                         }
                       }}
-                      onAskAI={(chapterTitle, selectedConcept, attachedFile) => {
+                      onAskAI={(chapterTitle, _selectedConcept, attachedFile) => {
                         setActiveTab('tutor');
                         if (attachedFile) {
                           setActiveAttachment(attachedFile);
@@ -1217,7 +1270,7 @@ export default function Dashboard({
                                     <span className="text-[5px] uppercase font-sans tracking-wide leading-tight mt-1">{selectedSubject}</span>
                                   </div>
                                   <div>
-                                    <h3 className="text-xs font-bold text-primary line-clamp-1">{currentBook.title}</h3>
+                                    <h2 className="text-xs font-bold text-primary line-clamp-1">{currentBook.title}</h2>
                                     <p className="text-[10px] text-charcoal/50 font-mono mt-0.5">Publisher: {currentBook.publisher}</p>
                                     <span className="inline-block bg-secondary/15 text-secondary text-[9px] font-mono px-2 py-0.5 rounded-full mt-1.5 font-bold">
                                       {currentBook.chapters.length} NCERT Chapters
@@ -1229,18 +1282,22 @@ export default function Dashboard({
                               {/* Curriculum control bar */}
                               <div className="flex justify-between items-center gap-2">
                                 <button
+                                  type="button"
+                                  aria-expanded={isAddingChapter}
                                   onClick={() => setIsAddingChapter(!isAddingChapter)}
                                   className="flex-1 bg-primary text-white text-[10px] font-bold px-2.5 py-1.5 rounded-md hover:bg-primary-light transition-all flex items-center justify-center gap-1 cursor-pointer"
                                 >
-                                  <Plus className="w-3.5 h-3.5" />
+                                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                                   <span>Add Custom Chapter</span>
                                 </button>
                                 <button
+                                  type="button"
+                                  aria-label="Reset syllabus to default CBSE NCERT"
                                   onClick={handleResetToStandardCurriculum}
                                   title="Reset syllabus to default CBSE NCERT"
                                   className="bg-surface-container hover:bg-red-50 hover:text-red-500 text-charcoal/60 border border-card-border p-1.5 rounded-md transition-all flex items-center gap-1 cursor-pointer"
                                 >
-                                  <RotateCcw className="w-3.5 h-3.5" />
+                                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                                   <span className="text-[10px] font-bold hidden sm:inline">Reset Standard</span>
                                 </button>
                               </div>
@@ -1252,6 +1309,7 @@ export default function Dashboard({
                                   <div className="grid grid-cols-4 gap-2">
                                     <input
                                       type="number"
+                                      aria-label="Chapter number"
                                       placeholder="Ch No."
                                       value={newChapterNumber}
                                       onChange={(e) => setNewChapterNumber(e.target.value)}
@@ -1259,6 +1317,7 @@ export default function Dashboard({
                                     />
                                     <input
                                       type="text"
+                                      aria-label="Chapter title"
                                       placeholder="Chapter Title (e.g., Quantum Physics)"
                                       value={newChapterTitle}
                                       onChange={(e) => setNewChapterTitle(e.target.value)}
@@ -1360,12 +1419,14 @@ export default function Dashboard({
 
                                     {/* Action to visit 2D book pages */}
                                     <button
+                                      type="button"
+                                      aria-label={`Read 2D textbook pages for ${chapter.title}`}
                                       onClick={() => setActive2DChapter(chapter)}
                                       className="p-1.5 text-primary hover:text-secondary rounded hover:bg-white transition-all cursor-pointer flex items-center gap-1 shrink-0 border border-card-border/50 bg-white/40 mr-1.5 shadow-3xs"
                                       title="Read 2D textbook pages of this chapter"
                                       id={`btn_visit_2d_chapter_${chapter.id}`}
                                     >
-                                      <BookOpen className="w-3.5 h-3.5 text-secondary shrink-0" />
+                                      <BookOpen className="w-3.5 h-3.5 text-secondary shrink-0" aria-hidden="true" />
                                       <span className="text-[9px] font-bold text-primary font-mono hidden sm:inline">2D Pages</span>
                                     </button>
 
@@ -1374,15 +1435,11 @@ export default function Dashboard({
                                         <button
                                           type="button"
                                           aria-label={`Delete custom chapter ${chapter.title}`}
-                                          onClick={() => {
-                                            if (window.confirm(`Delete chapter "${chapter.title}" and all its topics?`)) {
-                                              handleDeleteChapter(chapter.id);
-                                            }
-                                          }}
+                                          onClick={() => handleDeleteChapter(chapter.id)}
                                           className="p-1 text-charcoal/50 hover:text-red-500 rounded transition-all cursor-pointer"
                                           title="Delete custom chapter"
                                         >
-                                        <Trash2 className="w-3.5 h-3.5" />
+                                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                                       </button>
                                     )}
                                   </div>
@@ -1480,6 +1537,7 @@ export default function Dashboard({
                                         <div className="bg-white border border-card-border rounded-lg p-2 flex gap-1.5 items-center mt-2">
                                           <input
                                             type="text"
+                                            aria-label="New syllabus topic name"
                                             placeholder="Topic name (e.g., DNA replication)"
                                             value={newTopicName}
                                             onChange={(e) => setNewTopicName(e.target.value)}
@@ -1531,20 +1589,18 @@ export default function Dashboard({
                         {/* THE VIEWER CONTAINER */}
                         {isGenerating3D ? (
                           /* HIGH TECH AI 3D GENERATOR LOADER */
-                          <div className="bg-primary/95 text-white border border-primary rounded-xl h-[520px] p-8 flex flex-col items-center justify-center text-center relative overflow-hidden shadow-lg animate-pulse">
-                            {/* Abstract technical scanning lines */}
+                          <div role="status" aria-live="polite" className="bg-primary/95 text-white border border-primary rounded-xl h-[520px] p-8 flex flex-col items-center justify-center text-center relative overflow-hidden shadow-lg animate-pulse">
                             <div className="absolute inset-0 bg-[radial-gradient(#fe6a34_0.5px,transparent_0.5px)] [background-size:16px_16px] opacity-10" />
                             <div className="absolute top-0 left-0 w-full h-1 bg-secondary shadow-[0_0_15px_#fe6a34] animate-bounce" />
 
                             <div className="relative z-10 space-y-6 max-w-sm">
-                              {/* Spinning 3D mesh simulator ring */}
                               <div className="relative w-24 h-24 mx-auto flex items-center justify-center">
-                                <Loader2 className="w-16 h-16 text-secondary animate-spin" />
-                                <Compass className="absolute w-8 h-8 text-white/50 animate-pulse" />
+                                <Loader2 className="w-16 h-16 text-secondary animate-spin" aria-hidden="true" />
+                                <Compass className="absolute w-8 h-8 text-white/50 animate-pulse" aria-hidden="true" />
                               </div>
 
                               <div>
-                                <h3 className="text-lg font-bold text-white uppercase tracking-wider">AI 3D Synthesis</h3>
+                                <h2 className="text-lg font-bold text-white uppercase tracking-wider">AI 3D Synthesis</h2>
                                 <p className="text-xs text-secondary font-bold font-mono mt-1">CLASS {classLevel} • {selectedSubject}</p>
                               </div>
 
@@ -1554,7 +1610,14 @@ export default function Dashboard({
 
                               {/* Progress Slider */}
                               <div className="space-y-2">
-                                <div className="w-full bg-white/10 h-2 rounded-full overflow-hidden border border-white/15">
+                                <div
+                                  role="progressbar"
+                                  aria-label="3D model generation progress"
+                                  aria-valuenow={generationProgress}
+                                  aria-valuemin={0}
+                                  aria-valuemax={100}
+                                  className="w-full bg-white/10 h-2 rounded-full overflow-hidden border border-white/15"
+                                >
                                   <div 
                                     className="bg-secondary h-full transition-all duration-300 shadow-[0_0_8px_#fe6a34]"
                                     style={{ width: `${generationProgress}%` }}
@@ -1582,8 +1645,8 @@ export default function Dashboard({
                         ) : (
                           /* EMPTY STATE FOR VIEWER */
                           <div className="bg-white border border-card-border p-16 text-center rounded-xl h-[520px] flex flex-col items-center justify-center shadow-2xs">
-                            <Compass className="w-16 h-16 text-charcoal/20 animate-spin" style={{ animationDuration: '12s' }} />
-                            <h3 className="text-base font-bold text-primary mt-6">Interactive 3D Stage</h3>
+                            <Compass className="w-16 h-16 text-charcoal/20 animate-spin" style={{ animationDuration: '12s' }} aria-hidden="true" />
+                            <h2 className="text-base font-bold text-primary mt-6">Interactive 3D Stage</h2>
                             <p className="text-xs text-charcoal/50 mt-2 max-w-sm leading-relaxed">
                               Select any chapter topic on the left CBSE menu. If the model hasn&apos;t been rendered yet, our Gemini model will synthesize the 3D structures, labels, and study tasks in real-time.
                             </p>
@@ -1592,17 +1655,18 @@ export default function Dashboard({
 
                         {/* Complete list of cards inside Library at bottom */}
                         <div>
-                          <h3 className="text-xs font-bold font-mono tracking-wider text-primary mb-3.5 uppercase flex items-center gap-2">
+                          <h2 className="text-xs font-bold font-mono tracking-wider text-primary mb-3.5 uppercase flex items-center gap-2">
                             <span>Your Personal 3D Shelf ({filteredModels.length})</span>
                             <span className="h-px bg-card-border flex-1" />
-                          </h3>
+                          </h2>
                           <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
                             {filteredModels.map((model) => (
                               <button
                                 key={model.id}
+                                type="button"
+                                aria-pressed={activeModelId === model.id}
                                 onClick={() => {
                                   setActiveModelId(model.id);
-                                  // Find the chapter ID that maps to this model's category to expand it
                                   const matchingBook = booksData[classLevel]?.[selectedSubject];
                                   if (matchingBook) {
                                     const matchChap = matchingBook.chapters.find(c => c.title.toLowerCase() === model.category.toLowerCase());
@@ -1616,7 +1680,7 @@ export default function Dashboard({
                                 }`}
                                 id={`lib_card_select_${model.id}`}
                               >
-                                <h4 className="text-xs font-bold text-primary truncate">{model.name}</h4>
+                                <h3 className="text-xs font-bold text-primary truncate">{model.name}</h3>
                                 <span className="text-[10px] text-charcoal/50 block mt-0.5 truncate">{model.category}</span>
                                 <div className="mt-2 flex items-center justify-between">
                                   <span className={`text-[9px] font-mono ${model.mastered ? 'text-emerald-600 font-bold' : 'text-charcoal/40'}`}>
@@ -1722,7 +1786,7 @@ export default function Dashboard({
               {activeTab === 'settings' && (
                 <div className="bg-white border border-card-border p-6 rounded-xl max-w-xl animate-fade-in space-y-6">
                   <div>
-                    <h3 className="text-lg font-bold text-primary">Academy Settings</h3>
+                    <h2 className="text-lg font-bold text-primary">Academy Settings</h2>
                     <p className="text-xs text-charcoal/60 mt-0.5">
                       Configure your curriculum grade level, subject profiles, and diagnostic logs.
                     </p>
@@ -1759,7 +1823,7 @@ export default function Dashboard({
                     </div>
 
                     <div className="pt-4 border-t border-card-border">
-                      <h4 className="text-xs font-bold text-primary mb-2">Registered Student Details</h4>
+                      <h3 className="text-xs font-bold text-primary mb-2">Registered Student Details</h3>
                       <div className="bg-surface-container-low p-4 rounded-lg text-xs font-mono text-primary space-y-2 border">
                         <div>• Full Name: {userName}</div>
                         <div>• Email Profile: {userEmail}</div>
@@ -1841,6 +1905,7 @@ export default function Dashboard({
 
             </div>
             </Suspense>
+            </ErrorBoundary>
           )}
 
         </main>

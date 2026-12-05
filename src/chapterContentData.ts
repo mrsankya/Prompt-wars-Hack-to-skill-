@@ -1,4 +1,4 @@
-import { ClassLevel, SubjectName } from './types';
+import { SubjectName } from './types';
 import { NCERT_BOOKS } from './ncertData';
 
 export interface ChapterDetails {
